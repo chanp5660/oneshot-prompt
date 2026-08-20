@@ -1,6 +1,6 @@
 {
   "name": "oneshot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "루프 엔지니어링 철학이 반영된 원샷 프롬프트 생성기. 기준점을 고정하고, 팬아웃과 순차를 구분하고, 생성자와 검증자를 분리하고, Yes/No 체크리스트와 종료 조건을 박아 넣는다. 제품·연구·시스템 세 도메인 변형을 제공한다.",
   "author": { "name": "chanp5660" },
   "homepage": "https://github.com/chanp5660/oneshot-prompt",

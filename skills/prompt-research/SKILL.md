@@ -12,9 +12,16 @@ argument-hint: "<검증할 주장 또는 개선 대상> [--benchmark <기준선/
 ${CLAUDE_PLUGIN_ROOT}/shared/core.md
 ```
 
-`CLAUDE_PLUGIN_ROOT` 가 비어 있으면 아래로 찾아라.
+`CLAUDE_PLUGIN_ROOT` 가 비어 있으면 아래 순서로 찾아라. **첫 줄부터 시도해서 먼저 나오는 것을
+쓴다.** 순서가 중요하다 — 마켓플레이스 클론과 설치 캐시에 같은 파일이 둘 다 존재할 수 있고,
+실제로 로드된 것은 캐시 쪽이다.
 
 ```bash
+# 1) 설치된 버전 (여러 버전이 있으면 최신)
+find ~/.claude/plugins/cache -path '*oneshot*/shared/core.md' 2>/dev/null | sort -V | tail -1
+# 2) 플러그인이 아니라 로컬 스킬로 둔 경우
+find ~/.claude/skills -path '*oneshot*/core.md' 2>/dev/null | head -1
+# 3) 최후
 find ~/.claude -path '*oneshot*/shared/core.md' 2>/dev/null | head -1
 ```
 
