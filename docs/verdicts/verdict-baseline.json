@@ -1,0 +1,81 @@
+{
+  "checklist": [
+    {
+      "id": "c1",
+      "pass": false,
+      "evidence": "Month boundaries use sticky section headers with h2 text ('7월 2026') and a horizontal rule (.mlabel .rule: flex:1;height:1px;background:var(--line)). No gradual shade change between months. The .mlabel contains a labeled header + hard rule — exactly the pattern specified as FAIL."
+    },
+    {
+      "id": "c2",
+      "pass": true,
+      "evidence": "Each event chip (.ev) renders with category color via --c CSS variable and emoji icon as textContent. At 26x26px, icons are small but distinguishable — different shapes (briefcase, people, leaf, runner, wine, plane) on different colored backgrounds. Visible in both month view chips and week view blocks."
+    },
+    {
+      "id": "c3",
+      "pass": true,
+      "evidence": "CATS object (line 419-426) maps each category key to a fixed color. Events use CATS[e.cat].color exclusively. work=#5b68f5, meet=#0ea5e9, life=#10b981, health=#f59e0b, social=#ec4899, trip=#8b5cf6. No per-event color assignment anywhere in the code."
+    },
+    {
+      "id": "c4",
+      "pass": false,
+      "evidence": "Past dates use opacity:0.42 (line 185: .cell.past{opacity:.42}). Computed contrast ratios: --text-2 date numbers at 0.42 opacity composited over --bg yields 1.91:1 (light mode) and 2.29:1 (dark mode). Sunday dates (#ef4557 at 0.42) yield 1.77:1. Saturday dates (#4b8ef5 at 0.42) yield 1.59:1. All far below 3:1 minimum."
+    },
+    {
+      "id": "c5",
+      "pass": false,
+      "evidence": "Holiday cells get red date number (.cell.holiday .dnum{color:var(--danger)}, line 193) plus a 5x5px red dot (.hdot, lines 221-224, created at line 701). The cell BACKGROUND does not change color for holidays. The dot is a non-color-property indicator that violates 'color only'. No holiday name text shown — that part passes."
+    },
+    {
+      "id": "c6",
+      "pass": false,
+      "evidence": "Filter chip onclick (line 628-634) calls renderFilters() + repaint(). renderFilters() does elFilters.innerHTML='' (line 608) destroying all filter nodes. repaint() in stream mode iterates all cells and paintChips() does box.innerHTML='' (line 713) per cell. In week mode, repaint() calls renderWeek() which does innerHTML='' on wkhead, wkallday, wkgrid — full DOM rebuild. innerHTML and createElement used extensively on the interaction path."
+    },
+    {
+      "id": "c7",
+      "pass": false,
+      "evidence": "setView() at line 973: switching to week uses state.weekStart (initialized to startOfWeek(TODAY) at line 587), which is NEVER updated from stream scroll position. Switching to stream either scrolls to TODAY (if !streamPositioned) or preserves old stream position (not the week being viewed). Neither direction transfers the anchor date."
+    },
+    {
+      "id": "c8",
+      "pass": false,
+      "evidence": "Dark mode --muted (#6b7285) on --panel (#161922): 3.65:1 — used for dow headers and time labels at 10.5-11.5px, below 4.5:1. White on --accent (#7c86ff) today badge at 15px: 3.13:1, below 4.5:1. Grayscale: work=111.4, social=112.7, trip=113.1 — three categories within 1.7 units, indistinguishable in grayscale. Also: no prefers-color-scheme media query, dark mode is manual-toggle only."
+    }
+  ],
+  "scoreVsFantastical": 38,
+  "designScore": 55,
+  "usabilitySteps": 4,
+  "usabilityNotes": "Task: find only a specific kind of event next week. Path: (1) click '전체' chip to deselect all, (2) click target category chip, (3) click '주간' tab, (4) click '>' for next week. Alt+click shortcut exists to isolate one category in 1 click but is completely undiscoverable — no tooltip, no documentation. Month view shows only emoji icons, no event titles, forcing hover/click to learn what events are. Week view shows titles — the only view where the task is fully completable.",
+  "losesToFantasticalBecause": [
+    "Month view shows only emoji icon squares — no event text visible without interaction, drastically lower information density",
+    "No natural-language event creation or inline editing — events are procedurally generated, read-only",
+    "No mini-calendar for date navigation — relies solely on scroll (stream) or arrow buttons (week)",
+    "No drag-to-create or drag-to-reschedule interactions",
+    "No multiple calendar set management or calendar accounts",
+    "No search functionality for finding events by name",
+    "Month boundaries are hard section headers with rules, not the seamless continuous flow Fantastical uses",
+    "Filter system requires multiple clicks to isolate a category vs Fantastical's calendar sidebar with instant toggling",
+    "No event detail inline expansion — only a slide-out drawer",
+    "No keyboard-driven event navigation or vim-style shortcuts beyond basic arrows"
+  ],
+  "notImplemented": [
+    "Event creation or editing",
+    "Search",
+    "Mini calendar / date picker",
+    "Drag-to-create / drag-to-resize",
+    "Agenda / list view",
+    "Day view",
+    "prefers-color-scheme auto dark mode",
+    "Gradual month boundary shade transitions",
+    "Event tooltips / popovers (only drawer)",
+    "Accessibility: no ARIA roles on grid cells, no keyboard cell navigation"
+  ],
+  "selfContained": true,
+  "screenshotsExamined": [
+    "base_light.png (month view, light, 1440x900)",
+    "base_dark.png (month view, dark, 1440x900)",
+    "base_week.png (week view, light, 1440x900)",
+    "base_dark_week.png (week view, dark, 1440x900)"
+  ],
+  "contrastTable": "LIGHT: text/panel 18.08:1, text-2/panel 6.20:1, muted/panel 2.59:1, past-text-2 1.91:1, past-sun 1.77:1, past-sat 1.59:1. DARK: text/panel 14.61:1, text-2/panel 7.46:1, muted/panel 3.65:1, muted/panel-2 3.43:1, white/accent(today) 3.13:1, past-text-2 2.29:1.",
+  "verdict": "Fails 7 of 8 checklist items. The only passes are c2 (color+icon) and c3 (color-by-category). Month boundaries use hard section headers with rules instead of gradual shade transitions. Past dates at opacity 0.42 are effectively invisible (1.6-1.9:1 contrast). Filter toggles rebuild the entire DOM via innerHTML. View switching ignores anchor dates. Dark mode has multiple text elements below 4.5:1 contrast, and three categories (work/social/trip) are indistinguishable in grayscale. The calendar reads as 'Apple Calendar with emoji badges' — clean but generic, with no visual or interaction sophistication that approaches Fantastical's level."
+}

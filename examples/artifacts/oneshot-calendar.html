@@ -1,0 +1,3875 @@
+<!doctype html>
+<!-- data-density is set here, not by script, so the first painted frame is
+     already the compact grid. Density.init() only ever changes it. -->
+<html lang="en" data-density="compact">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Calendar</title>
+<style>
+/* ==========================================================================
+   0. TOKENS — every colour is defined on bare :root first, then redefined
+      for dark. No colour exists only inside a media query.
+   ========================================================================== */
+:root{
+  /* --- month-band surfaces (c1) ------------------------------------- */
+  --band-a:#FFFFFF;
+  --band-b:#F6F6F9;
+  --band-fade:44px;            /* half the 88px ramp lives in each row  */
+
+  --surface:#FFFFFF;
+  --surface-sunken:#FAFAFC;
+  --surface-raised:#FFFFFF;
+  --surface-hover:rgba(20,20,32,.045);
+  --hairline:rgba(46,46,49,.09);
+  --hairline-strong:rgba(46,46,49,.16);
+  --skel:rgba(46,46,49,.07);
+  --skel-hi:rgba(46,46,49,.045);
+
+  /* --- day-cell washes. THREE: holiday, today, and the weekend zone.
+         The weekend one is deliberately the faintest wash in the file —
+         a neutral 2.2% blue-grey (1.8% dark) that reads as a REGION when two
+         columns carry it side by side, but is below the threshold at which a
+         single cell reads as "tinted". The dark alpha is held at 1.8% by one
+         measurement: --text-past on a band-b weekend cell that is ALSO a
+         holiday still clears 4.53:1, the c8 floor being 4.5. It composites
+         UNDER holiday/today (it is a
+         background-color on .day, they are the ::before wash), so a holiday
+         Saturday still shows its own colour on top of the zone. --------- */
+  --wash-holiday:rgba(214,72,72,.10);
+  --wash-today:rgba(73,104,224,.075);
+  --wash-weekend:rgba(64,68,104,.022);
+  --tint-today:rgba(73,104,224,.12);
+  --tint-accent-soft:rgba(73,104,224,.11);
+  --shadow-pop:0 1px 2px rgba(16,16,24,.10),0 12px 32px -8px rgba(16,16,24,.26);
+  --now-line:#E2483C;
+
+  /* --- ink ---------------------------------------------------------- */
+  --text-1:#2E2E31;             /* 13.5:1 on band-a, 12.6:1 on band-b    */
+  --text-2:#606064;             /* >=4.70:1 on every fill it paints on   */
+  --text-3:#656569;             /* 4.58:1 on the worst cell it lands on:
+                                   a "+N more" inside a band-b weekend cell
+                                   that is also a holiday. #6A6A6E measured
+                                   4.25 there — under the 4.5 floor for text
+                                   this small — so the rung is one step down */
+  --text-past:#7D7D81;          /* 4.10:1 band-a / 3.80:1 band-b (c4)    */
+  --accent:#4968E0;
+  --accent-ink:#3550C8;
+  --focus-ring:#4968E0;
+
+  --past-fill:70%;              /* how far a past chip fill fades to band */
+
+  /* --- CATEGORY → HUE. Bound to a PROPERTY key, never to an event.
+     Two tokens per category and nothing else:
+       *-dot  the rail + icon hue. The eight chip-bearing categories are
+              spaced on a MONOTONIC RELATIVE-LUMINANCE LADDER, in the fixed
+              order personal < focus < meeting < deadline < social < task <
+              health < travel, so the category survives a grayscale
+              conversion (c8). The ceiling of each ramp is set by the other
+              constraint the rail has to meet: every dot clears 3:1 against
+              EVERY composite it can be painted on — band-a/band-b x
+              weekend x holiday/today — measured on the mark body, which is
+              72% of the row's own band. The binding cell is band-b + weekend
+              + holiday: 3.06 light / 3.62 dark.
+              That ceiling is what fixes the TOP of the light ladder at
+              L .2548, and since the ladder needs seven gaps below it the
+              whole light ramp is spaced downward from there; scaling a
+              swatch in LINEAR-light RGB moves its luminance without moving
+              its chromaticity, so every hue here is the hue it always was.
+              Min adjacent gap .0317 light / .0344 dark; Debug.checkLadder()
+              re-derives THAT gap at runtime (it does not re-derive contrast).
+       *-bg   an optional tinted fill, granted ONLY to the three
+              high-frequency categories, and used only by the comfortable
+              density and the week view — a compact mark's body is neutral.
+              The other five ride the plain band and carry rail + icon alone.
+     Fill luminances: band-b .9234 / meeting .8498 / focus .8202 /
+     deadline .7708 — min adjacent gap .0296 light, .0133 dark.       --- */
+  --cat-personal-bg:transparent; --cat-personal-dot:#05334D;  /* L .0294 */
+  --cat-focus-bg:#F0E6FA;        --cat-focus-dot:#5A347E;     /* L .0614 */
+  --cat-meeting-bg:#E9EDFD;      --cat-meeting-dot:#2B49C5;   /* L .0931 */
+  --cat-deadline-bg:#FBDDD6;     --cat-deadline-dot:#B53528;  /* L .1252 */
+  --cat-social-bg:transparent;   --cat-social-dot:#C53578;    /* L .1577 */
+  /* tasks are deliberately achromatic — the colour budget belongs to events,
+     so the task rung of the ladder is carried by luminance alone */
+  --cat-task-bg:transparent;     --cat-task-dot:#78787F;      /* L .1896 */
+  --cat-health-bg:transparent;   --cat-health-dot:#289361;    /* L .2218 */
+  --cat-travel-bg:transparent;   --cat-travel-dot:#C07B21;    /* L .2548 */
+  /* holiday has NO chip anywhere — cell colour only (c5) — so it sits
+     outside the ladder and never has to separate from a neighbour */
+  --cat-holiday-dot:#C33A3A;
+
+  /* --- type. 400/500/600/700 ONLY: fractional weights collapse on the
+         static fallback faces (Roboto/Arial/Noto Sans KR), so every step
+         in the ramp is carried by weight + size + ink together. ------- */
+  --f-ui:system-ui,-apple-system,"SF Pro Text","Segoe UI Variable Text","Segoe UI",
+         Inter,Roboto,"Helvetica Neue",Arial,"Pretendard Variable",Pretendard,
+         "Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;
+  --f-num:tabular-nums lining-nums;
+
+  --t-month-s:22px; --t-month-w:700; --t-month-ls:-.022em; --t-month-lh:26px;
+  --t-title-s:15px; --t-title-w:600; --t-title-ls:-.012em; --t-title-lh:20px;
+  --t-wday-s:11px;  --t-wday-w:600;  --t-wday-ls:.012em;   --t-wday-lh:16px;
+  --t-day-s:13px;   --t-day-w:500;   --t-day-ls:-.006em;   --t-day-lh:16px;
+  --t-today-w:700;
+  --t-chip-s:12px;  --t-chip-w:500;  --t-chip-ls:-.004em;  --t-chip-lh:15px;
+  --t-time-s:11px;  --t-time-w:400;  --t-time-ls:.004em;   --t-time-lh:15px;
+  --t-more-s:11px;  --t-more-w:600;  --t-more-ls:-.002em;  --t-more-lh:16px;
+  --t-sect-s:11px;  --t-sect-w:600;  --t-sect-ls:.008em;   --t-sect-lh:16px;
+  --t-side-s:13px;  --t-side-w:500;  --t-side-ls:-.004em;  --t-side-lh:18px;
+  --t-hour-s:11px;  --t-hour-w:500;  --t-hour-ls:.006em;   --t-hour-lh:12px;
+
+  /* --- space (4px base + one 2px half step) -------------------------- */
+  --s-h:2px; --s-1:4px; --s-1h:6px; --s-2:8px; --s-3:12px; --s-4:16px;
+  --s-5:20px; --s-6:24px; --s-8:32px;
+
+  /* --- geometry. The month grid ships in COMPACT density: a day cell holds
+         thin marks, not text bars, so most of the row stays empty. The
+         comfortable ramp below is the opt-in. ---------------------------- */
+  --rail-w:268px; --topbar-h:52px; --wdayrow-h:28px;
+  --week-h:118px; --daynum-box:20px;
+  /* cap 3, not 4: the cheapest way to quiet a grid is to draw fewer objects
+     in it, and the fourth mark was the one that turned a stack into a list.
+     A day with more than three events now says so in one word instead. */
+  --chip-h:11px; --chip-pitch:17px; --chip-inset:10px; --chip-cap:3;
+  --mark-w:18px;                /* width of an icon-only compact mark      */
+  --mark-rail:2px;              /* its rail — 2px; the glyph carries the hue */
+  --chip-strip-top:28px; --chip-bottom-pad:4px;
+  --hourcol-w:56px; --hour-h:48px;
+  --r-panel:12px; --r-card:10px; --r-chip:5px; --r-today:7px;
+  --hair:1px;
+}
+/* the second density: full text chips. It is held to the SAME restraint as
+   compact — tighter type, a 3px rail, a lighter fill and a real gap between
+   chips — so choosing it trades information for calm, never quality. */
+:root[data-density="comfortable"]{
+  --chip-h:18px; --chip-pitch:22px; --chip-strip-top:27px; --chip-inset:7px;
+  --t-chip-s:11.5px; --t-chip-lh:14px; --t-time-s:10.5px; --t-time-lh:14px;
+  /* a text chip is ~5x the ink of a mark, so the comfortable ramp shows fewer
+     of them and leans on "+N more" — the compact one can afford one more row
+     of marks and still leave 42px of a 132px cell empty */
+  --chip-cap:3;
+}
+@media (-webkit-min-device-pixel-ratio:2),(min-resolution:2dppx){ :root{ --hair:.5px } }
+
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+  --band-a:#1E1E20; --band-b:#232326;
+  --surface:#27282A; --surface-sunken:#1A1A1C; --surface-raised:#303033;
+  --surface-hover:rgba(255,255,255,.06);
+  --hairline:rgba(237,238,241,.12); --hairline-strong:rgba(237,238,241,.22);
+  --skel:rgba(255,255,255,.07); --skel-hi:rgba(255,255,255,.05);
+  --wash-holiday:rgba(255,120,120,.13);
+  --wash-today:rgba(163,173,255,.10);
+  --wash-weekend:rgba(178,186,235,.018);
+  --tint-today:rgba(163,173,255,.18);
+  --tint-accent-soft:rgba(163,173,255,.16);
+  --shadow-pop:0 1px 2px rgba(0,0,0,.4),0 14px 36px -8px rgba(0,0,0,.62);
+  --now-line:#FF6B5E;
+  --text-1:#EDEEF1; --text-2:#C2C2C5; --text-3:#A8A9AC; --text-past:#9C9DA0;
+  --accent:#A3ADFF; --accent-ink:#C3C9FF; --focus-ring:#A3ADFF;
+  --past-fill:70%;
+  /* same ladder, dark rungs — min adjacent gap .0344; every rail clears 3:1
+     against the lightest cell it can sit on (band-b under the today wash) */
+  --cat-personal-bg:transparent; --cat-personal-dot:#4187AB;  /* L .2139 */
+  --cat-focus-bg:#4C385E;        --cat-focus-dot:#A579CB;     /* L .2599 */
+  --cat-meeting-bg:#2F3651;      --cat-meeting-dot:#798FE6;   /* L .2942 */
+  --cat-deadline-bg:#6B3F3A;     --cat-deadline-dot:#FA7161;  /* L .3300 */
+  --cat-social-bg:transparent;   --cat-social-dot:#FF72B4;    /* L .3659 */
+  --cat-task-bg:transparent;     --cat-task-dot:#A9ABAE;      /* L .4062 */
+  --cat-health-bg:transparent;   --cat-health-dot:#31CA83;    /* L .4453 */
+  --cat-travel-bg:transparent;   --cat-travel-dot:#FFA532;    /* L .4840 */
+  --cat-holiday-dot:#FF8A8A;
+  }
+}
+:root[data-theme="dark"]{
+  --band-a:#1E1E20; --band-b:#232326;
+  --surface:#27282A; --surface-sunken:#1A1A1C; --surface-raised:#303033;
+  --surface-hover:rgba(255,255,255,.06);
+  --hairline:rgba(237,238,241,.12); --hairline-strong:rgba(237,238,241,.22);
+  --skel:rgba(255,255,255,.07); --skel-hi:rgba(255,255,255,.05);
+  --wash-holiday:rgba(255,120,120,.13);
+  --wash-today:rgba(163,173,255,.10);
+  --wash-weekend:rgba(178,186,235,.018);
+  --tint-today:rgba(163,173,255,.18);
+  --tint-accent-soft:rgba(163,173,255,.16);
+  --shadow-pop:0 1px 2px rgba(0,0,0,.4),0 14px 36px -8px rgba(0,0,0,.62);
+  --now-line:#FF6B5E;
+  --text-1:#EDEEF1; --text-2:#C2C2C5; --text-3:#A8A9AC; --text-past:#9C9DA0;
+  --accent:#A3ADFF; --accent-ink:#C3C9FF; --focus-ring:#A3ADFF;
+  --past-fill:70%;
+  /* same ladder, dark rungs — min adjacent gap .0344; every rail clears 3:1
+     against the lightest cell it can sit on (band-b under the today wash) */
+  --cat-personal-bg:transparent; --cat-personal-dot:#4187AB;  /* L .2139 */
+  --cat-focus-bg:#4C385E;        --cat-focus-dot:#A579CB;     /* L .2599 */
+  --cat-meeting-bg:#2F3651;      --cat-meeting-dot:#798FE6;   /* L .2942 */
+  --cat-deadline-bg:#6B3F3A;     --cat-deadline-dot:#FA7161;  /* L .3300 */
+  --cat-social-bg:transparent;   --cat-social-dot:#FF72B4;    /* L .3659 */
+  --cat-task-bg:transparent;     --cat-task-dot:#A9ABAE;      /* L .4062 */
+  --cat-health-bg:transparent;   --cat-health-dot:#31CA83;    /* L .4453 */
+  --cat-travel-bg:transparent;   --cat-travel-dot:#FFA532;    /* L .4840 */
+  --cat-holiday-dot:#FF8A8A;
+}
+
+/* ==========================================================================
+   1. BASE
+   ========================================================================== */
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--surface-sunken);color:var(--text-1);
+  font-family:var(--f-ui);font-size:13px;line-height:1.4;
+  font-synthesis-weight:none;font-synthesis-style:none;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeSpeed;
+  overflow:hidden;
+}
+button{font:inherit;color:inherit}
+.num,.daynum,.chip-time,.more,.hour-label,.ag-time{font-variant-numeric:var(--f-num)}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;
+    clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+:where(button,input,[tabindex]):focus-visible{
+  outline:2px solid var(--focus-ring);outline-offset:2px;border-radius:8px;
+}
+::selection{background:var(--tint-accent-soft)}
+
+/* scrollbars — quiet, never a design element */
+.scroller::-webkit-scrollbar,.rail-scroll::-webkit-scrollbar,
+.wv-scroll::-webkit-scrollbar,.fp-scroll::-webkit-scrollbar{width:10px;height:10px}
+.scroller::-webkit-scrollbar-thumb,.rail-scroll::-webkit-scrollbar-thumb,
+.wv-scroll::-webkit-scrollbar-thumb,.fp-scroll::-webkit-scrollbar-thumb{
+  background:var(--hairline-strong);border-radius:99px;border:3px solid transparent;
+  background-clip:content-box}
+.scroller,.rail-scroll,.wv-scroll,.fp-scroll{scrollbar-width:thin;
+  scrollbar-color:var(--hairline-strong) transparent}
+
+/* ==========================================================================
+   2. ICON SYSTEM
+   ========================================================================== */
+.ico-sprite{position:absolute;width:0;height:0;overflow:hidden}
+.ico{--ico:1em;inline-size:var(--ico);block-size:var(--ico);flex:0 0 auto;
+     display:inline-block;vertical-align:-.14em;color:inherit;
+     shape-rendering:geometricPrecision;pointer-events:none}
+.ico-10{--ico:10px;vertical-align:-.1em}
+.ico-12{--ico:12px;vertical-align:-.12em}
+.ico-14{--ico:14px}
+.ico-16{--ico:16px;vertical-align:-.16em}
+.iconbtn{display:inline-grid;place-items:center;inline-size:30px;block-size:30px;
+         background:none;border:0;border-radius:8px;color:var(--text-2);cursor:pointer}
+.iconbtn .ico{vertical-align:baseline}
+.iconbtn:hover{background:var(--surface-hover);color:var(--text-1)}
+@media (prefers-reduced-motion:no-preference){ .ico{transition:color .12s ease} }
+
+/* ==========================================================================
+   3. APP SHELL
+   ========================================================================== */
+/* TWO panels and a thin topbar. The quick-add lives in the topbar and the
+   category filter is a popover, so the grid and the agenda rail are the only
+   persistent surfaces competing for the screen. */
+.app{
+  display:grid;height:100vh;height:100dvh;
+  grid-template-columns:minmax(0,1fr) var(--rail-w);
+  grid-template-rows:var(--topbar-h) minmax(0,1fr);
+  grid-template-areas:"top top" "main rail";
+  background:var(--surface);
+}
+.topbar{grid-area:top;display:flex;align-items:center;gap:var(--s-2);min-width:0;
+        padding:0 var(--s-3) 0 var(--s-4);border-bottom:var(--hair) solid var(--hairline);
+        background:var(--surface);position:relative;z-index:20}
+.topbar>.navgrp,.topbar>.seg,.topbar>#btnFilter,.topbar>.ovwrap{flex:0 0 auto}
+.main{grid-area:main;display:flex;flex-direction:column;min-width:0;min-height:0;
+      position:relative;background:var(--band-a)}
+.rail{grid-area:rail;display:flex;flex-direction:column;min-height:0;
+      border-left:var(--hair) solid var(--hairline);background:var(--surface-sunken)}
+
+/* --- topbar. SIX things, and nothing else: the month title, one navigation
+       cluster (prev · next · Today), the natural-language quick-add, one
+       filter control that reports its own state in words, search, and the
+       month|week segment — plus a ⋯ menu holding the two switches (density,
+       theme) that a session touches once. Every one of them is a 30px control
+       on one 52px line, so the frame never competes with the grid. --------- */
+.titlewrap{position:relative;min-width:150px;height:var(--t-month-lh);flex:0 1 auto;
+           overflow:hidden;margin-left:var(--s-1h)}
+.title-layer{position:absolute;inset:0;display:flex;align-items:baseline;gap:var(--s-1h);
+             white-space:nowrap;will-change:transform,opacity}
+.title-m{font-size:var(--t-month-s);font-weight:var(--t-month-w);
+         letter-spacing:var(--t-month-ls);line-height:var(--t-month-lh);color:var(--text-1)}
+.title-y{font-size:14px;font-weight:600;color:var(--text-3);letter-spacing:-.01em}
+.tb-spacer{flex:1}
+.navgrp{display:flex;align-items:center;gap:2px;padding:2px;border-radius:9px}
+.btn{display:inline-flex;align-items:center;gap:var(--s-1h);height:30px;padding:0 11px;
+     border:var(--hair) solid var(--hairline-strong);border-radius:8px;background:var(--surface);
+     color:var(--text-1);font-size:12.5px;font-weight:500;letter-spacing:-.006em;cursor:pointer}
+.btn:hover{background:var(--surface-hover)}
+.seg{display:inline-flex;padding:2px;border-radius:9px;background:var(--surface-hover);gap:2px}
+.seg button{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border:0;
+            border-radius:7px;background:transparent;color:var(--text-2);font-size:12px;
+            font-weight:500;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--surface-raised);color:var(--text-1);
+            box-shadow:0 1px 2px rgba(0,0,0,.10)}
+.searchbox{display:flex;align-items:center;gap:var(--s-1h);height:30px;padding:0 var(--s-2);
+           border:var(--hair) solid var(--hairline-strong);border-radius:8px;
+           background:var(--surface);color:var(--text-3);width:184px}
+.searchbox input{flex:1;min-width:0;border:0;background:none;outline:none;color:var(--text-1);
+                 font-size:12.5px}
+.searchbox input::placeholder{color:var(--text-3)}
+.searchbox kbd{font:inherit;font-size:10.5px;color:var(--text-3);border:var(--hair) solid var(--hairline-strong);
+               border-radius:4px;padding:0 4px;line-height:15px}
+.searchbox:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--tint-accent-soft)}
+
+/* ==========================================================================
+   4. TOPBAR QUICK-ADD, CATEGORY STRIP, FILTER POPOVER
+   ========================================================================== */
+/* --- the natural-language field. It sits in the topbar, and its parse preview
+       is a transient sheet under the field rather than a card in a panel, so
+       nothing about quick-add occupies the screen while you are not typing. -- */
+.qawrap{position:relative;flex:1 1 300px;min-width:0;max-width:340px}
+.qa-field{display:flex;align-items:center;gap:var(--s-1h);padding:0 var(--s-2) 0 10px;height:30px;
+          background:var(--surface);border:var(--hair) solid var(--hairline-strong);
+          border-radius:8px}
+.qa-field .ico{color:var(--text-3)}
+.qa-field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--tint-accent-soft)}
+.qa-field:focus-within .ico{color:var(--accent)}
+.qa-field input{flex:1;min-width:0;border:0;background:none;outline:none;font-size:12.5px;
+                color:var(--text-1)}
+.qa-field input::placeholder{color:var(--text-3)}
+.qa-preview{position:absolute;left:0;top:calc(100% + 6px);width:min(340px,86vw);z-index:30;
+            border-radius:var(--r-card);border:var(--hair) solid var(--hairline-strong);
+            padding:10px;background:var(--surface-raised);
+            box-shadow:var(--shadow-pop);display:none}
+.qa-preview[data-on="true"]{display:block}
+/* a dashed edge is the "not enough to add yet" state — no opacity, so the
+   copy inside keeps full contrast while it says what is missing */
+.qa-preview[data-ok="false"]{border-style:dashed}
+.qa-preview[data-empty="true"] .qa-pv-chip,
+.qa-preview[data-empty="true"] .qa-pv-meta{display:none}
+.qa-preview[data-empty="true"] .qa-hint{margin-top:0}
+.qa-pv-chip{position:relative;display:inline-flex;align-items:center;gap:5px;max-width:100%;
+            height:22px;padding:0 var(--s-2) 0 10px;border-radius:var(--r-chip);
+            font-size:var(--t-chip-s);font-weight:var(--t-chip-w);background:var(--cat-bg);
+            color:var(--text-1);box-shadow:inset 0 0 0 var(--hair) var(--cat-bd);
+            overflow:hidden;white-space:nowrap}
+.qa-pv-chip::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;
+            background:var(--cat-dot);border-radius:var(--r-chip) 0 0 var(--r-chip)}
+.qa-pv-chip .ico{color:var(--cat-dot)}
+.qa-pv-meta{margin-top:var(--s-1h);font-size:11.5px;color:var(--text-2);line-height:1.45}
+.qa-pv-meta b{color:var(--text-1);font-weight:600}
+.qa-hint{margin:var(--s-1h) 0 0;font-size:11px;color:var(--text-3);line-height:1.5}
+
+/* --- the filter control. ONE 30px chip where a nine-glyph strip (198px of
+       unlabelled icons) and a separate funnel button used to sit. Its whole
+       job is to state the filter at rest, in words, so nothing has to be
+       opened to know what is hidden:
+         "All"             nothing is filtered
+         "Meetings only"   exactly one category survives — glyph + name in
+                           that category's own hue, so the state is legible
+                           by colour and by text at once
+         "3 hidden"        accent-outlined; some categories are off
+       Everything the strip could DO now lives one click deeper in the
+       popover, whose "Only" button solos a category in a single click and is
+       visible at rest rather than behind a hover. */
+.fchip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;
+       max-width:154px;border:var(--hair) solid var(--hairline-strong);border-radius:8px;
+       background:var(--surface);color:var(--text-2);font-size:12.5px;font-weight:500;
+       letter-spacing:-.006em;cursor:pointer}
+.fchip:hover,.fchip[aria-expanded="true"]{background:var(--surface-hover);color:var(--text-1)}
+.fchip-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* filtered states carry their own weight — there is no separate dot to find */
+.fchip[data-state="off"]{border-color:var(--accent);background:var(--tint-accent-soft);
+       color:var(--accent-ink);font-weight:600}
+.fchip[data-state="off"] .ico{color:var(--accent-ink)}
+.fchip[data-state="solo"]{background:var(--surface-hover);color:var(--text-1);font-weight:600}
+.fchip[data-state="solo"] .ico{color:var(--cat-dot)}
+
+/* --- the ⋯ overflow. Density and theme are once-a-session switches; giving
+       them a permanent 30px seat each was two of the ten controls the bar was
+       carrying. The menu is summoned, positioned by its wrapper and dismissed
+       on outside pointerdown or Escape — the same contract the filter popover
+       already has. The D shortcut still flips density without opening it. */
+.ovwrap{position:relative;display:inline-flex}
+.ovmenu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:206px;padding:4px;
+        border-radius:var(--r-card);background:var(--surface-raised);
+        border:var(--hair) solid var(--hairline-strong);box-shadow:var(--shadow-pop);
+        display:flex;flex-direction:column;gap:1px}
+.ovmenu[hidden]{display:none}
+.ovitem{display:flex;align-items:center;gap:var(--s-2);width:100%;height:30px;padding:0 8px;
+        border:0;border-radius:7px;background:none;color:var(--text-1);font-size:12.5px;
+        font-weight:500;letter-spacing:-.006em;text-align:left;cursor:pointer}
+.ovitem:hover{background:var(--surface-hover)}
+.ovitem>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovitem .ico{color:var(--text-2)}
+.ovitem kbd{font:inherit;font-size:10.5px;color:var(--text-3);border-radius:4px;padding:0 4px;
+            line-height:15px;border:var(--hair) solid var(--hairline-strong)}
+#btnMore[aria-expanded="true"]{background:var(--surface-hover);color:var(--text-1)}
+
+/* --- the filter popover. Same panel that used to be pinned open in a
+       sidebar; it is now summoned, positioned under its button, and dismissed
+       on outside pointerdown or Escape. --------------------------------------- */
+.fpop{position:fixed;z-index:55;width:264px;padding:var(--s-2) var(--s-2) var(--s-1h);
+      border-radius:var(--r-panel);background:var(--surface-raised);
+      border:var(--hair) solid var(--hairline-strong);box-shadow:var(--shadow-pop)}
+.fpop[hidden]{display:none}
+.fp{display:flex;flex-direction:column;min-height:0}
+.fp-head{display:flex;align-items:center;gap:var(--s-2);min-height:24px;margin-bottom:var(--s-1h)}
+.fp-title{flex:1;margin:0;font-size:var(--t-sect-s);font-weight:var(--t-sect-w);
+          letter-spacing:var(--t-sect-ls);color:var(--text-3)}
+.fp-badge{font-size:10.5px;font-weight:600;color:var(--accent-ink);background:var(--tint-accent-soft);
+          border-radius:999px;padding:1px 7px;font-variant-numeric:var(--f-num)}
+.fp-badge[hidden]{display:none}
+.fp-reset{font-size:11px;font-weight:500;color:var(--text-2);background:none;border:0;
+          padding:2px 6px;border-radius:6px;cursor:pointer}
+.fp-reset:disabled{opacity:.35;cursor:default}
+.fp-reset:not(:disabled):hover{background:var(--surface-hover);color:var(--text-1)}
+.fp-scroll{overflow-y:auto;min-height:0;max-height:min(52vh,420px)}
+.fp-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+.fp-row{position:relative;display:flex;align-items:center;border-radius:8px}
+.fp-row:hover{background:var(--surface-hover)}
+.fp-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:var(--s-2);
+           padding:5px var(--s-2);background:none;border:0;border-radius:8px;cursor:pointer;
+           font-size:var(--t-side-s);font-weight:var(--t-side-w);letter-spacing:var(--t-side-ls);
+           color:var(--text-1);text-align:left}
+.fp-dot{width:9px;height:9px;border-radius:3px;flex:0 0 auto;background:var(--cat-dot);
+        box-shadow:inset 0 0 0 1px rgba(0,0,0,.14)}
+.fp-icon{width:14px;height:14px;flex:0 0 auto;color:var(--cat-dot)}
+.fp-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fp-count{font-size:11px;color:var(--text-3);font-variant-numeric:var(--f-num)}
+.fp-toggle[aria-pressed="false"] .fp-dot{background:transparent;box-shadow:inset 0 0 0 1.5px var(--text-3)}
+.fp-toggle[aria-pressed="false"] .fp-icon{color:var(--text-3)}
+.fp-toggle[aria-pressed="false"] .fp-name{color:var(--text-3);text-decoration:line-through;
+        text-decoration-color:var(--text-3)}
+/* the fastest path to "show me only X" is legible at rest — never a hover
+   secret — and is a real target on touch. It carries no chrome until you reach
+   for it, so nine of them down the panel read as a quiet column, not as nine
+   competing buttons. */
+.fp-only{position:absolute;right:5px;display:inline-flex;align-items:center;gap:4px;
+         opacity:.6;font-size:10.5px;letter-spacing:.02em;font-weight:600;color:var(--text-2);
+         background:none;border:var(--hair) solid transparent;
+         border-radius:6px;padding:2px 7px;cursor:pointer}
+.fp-row:hover .fp-only,.fp-only:hover,.fp-only:focus-visible{opacity:1}
+.fp-only:hover{color:var(--text-1);background:var(--surface);
+               border-color:var(--hairline-strong)}
+.fp-toggle{padding-right:72px}
+
+/* per-category token binding — the ONLY place colour meets a property key.
+   Two declarations per category; --cat-bd and --cat-mass are DERIVED from the
+   dot so a category can never drift out of its own hue.
+   The pair is bound to *-base names and the live --cat-bg / --cat-dot are read
+   off them one rule later. That indirection is load-bearing: the past and
+   no-match treatments have to re-derive from the category's base colour, and a
+   declaration like `--cat-dot: color-mix(..., var(--cat-dot))` would be a
+   self-reference — a cycle, which makes the property invalid at computed-value
+   time and silently drops the treatment altogether. */
+[data-cat]{--cat-bg-base:transparent;--cat-dot-base:var(--text-2)}
+[data-cat="meeting"] {--cat-bg-base:var(--cat-meeting-bg); --cat-dot-base:var(--cat-meeting-dot)}
+[data-cat="focus"]   {--cat-bg-base:var(--cat-focus-bg);   --cat-dot-base:var(--cat-focus-dot)}
+[data-cat="deadline"]{--cat-bg-base:var(--cat-deadline-bg);--cat-dot-base:var(--cat-deadline-dot)}
+[data-cat="travel"]  {--cat-bg-base:var(--cat-travel-bg);  --cat-dot-base:var(--cat-travel-dot)}
+[data-cat="health"]  {--cat-bg-base:var(--cat-health-bg);  --cat-dot-base:var(--cat-health-dot)}
+[data-cat="personal"]{--cat-bg-base:var(--cat-personal-bg);--cat-dot-base:var(--cat-personal-dot)}
+[data-cat="social"]  {--cat-bg-base:var(--cat-social-bg);  --cat-dot-base:var(--cat-social-dot)}
+[data-cat="task"]    {--cat-bg-base:var(--cat-task-bg);    --cat-dot-base:var(--cat-task-dot)}
+[data-cat="holiday"] {--cat-bg-base:transparent;           --cat-dot-base:var(--cat-holiday-dot)}
+[data-cat]{
+  --cat-bg:var(--cat-bg-base);
+  --cat-dot:var(--cat-dot-base);
+  /* the outline is what makes a multi-day bar read as ONE object across seven
+     cells; at 50% it is a visible edge in both themes (luminance delta .40
+     light / .065 dark) where a fill tint alone was not */
+  --cat-bd:color-mix(in srgb,var(--cat-dot) 50%,transparent);
+  --cat-mass:color-mix(in srgb,var(--cat-dot) 22%,var(--cat-bg));
+  /* the surface a week-view block paints. The three tinted categories keep
+     their flat fill (weight 0%) so the meta line never drops below 4.5:1 on
+     the deepest of them; the five untinted ones get a 14% wash of their own
+     hue so the block has a body at all. --cat-bg is faded for past events, so
+     this follows the past treatment automatically. */
+  --cat-block:color-mix(in srgb,var(--cat-dot) var(--cat-block-w,14%),var(--cat-bg));
+}
+[data-cat="meeting"],[data-cat="focus"],[data-cat="deadline"]{--cat-block-w:0%}
+
+/* THE FILTER ITSELF (c6) — static rules. One attribute write on :root hides a
+   whole property class across the grid, the week view AND the agenda rail at
+   once. The selector is deliberately narrow (.chip/.wv-ev/.ag-item) so the
+   topbar strip and the popover rows, which also carry data-cat, are never
+   hidden by their own filter. No node is created, moved or destroyed here. */
+:root[data-off~="meeting"]  :is(.chip,.wv-ev,.ag-item)[data-cat="meeting"],
+:root[data-off~="focus"]    :is(.chip,.wv-ev,.ag-item)[data-cat="focus"],
+:root[data-off~="deadline"] :is(.chip,.wv-ev,.ag-item)[data-cat="deadline"],
+:root[data-off~="travel"]   :is(.chip,.wv-ev,.ag-item)[data-cat="travel"],
+:root[data-off~="health"]   :is(.chip,.wv-ev,.ag-item)[data-cat="health"],
+:root[data-off~="personal"] :is(.chip,.wv-ev,.ag-item)[data-cat="personal"],
+:root[data-off~="social"]   :is(.chip,.wv-ev,.ag-item)[data-cat="social"],
+:root[data-off~="task"]     :is(.chip,.wv-ev,.ag-item)[data-cat="task"]{display:none}
+/* overflow past the row cap: same display:none, written as ONE attribute on
+   the surviving chip node — never by removing it (c6) */
+.chip[data-over]{display:none}
+/* ==========================================================================
+   5. MONTH GRID — continuous scroll, banded months (c1)
+   ========================================================================== */
+.wdayrow{display:grid;grid-template-columns:repeat(7,1fr);height:var(--wdayrow-h);
+         border-bottom:var(--hair) solid var(--hairline);background:var(--surface);
+         position:relative;z-index:6;flex:0 0 auto}
+.wday{display:flex;align-items:center;padding-left:10px;font-size:var(--t-wday-s);
+      font-weight:var(--t-wday-w);letter-spacing:var(--t-wday-ls);color:var(--text-2)}
+.wday.is-weekend{color:var(--text-3);background:var(--wash-weekend)}
+/* WEEKEND ZONE — a wash plus the seam that opens it. The wash is 2.2% light /
+   1.8% dark: two columns carrying it read as one region at a glance, but a
+   single cell of it does not read as "a colour", so the simultaneous-tone
+   budget is effectively unchanged. The darkened Fri|Sat hairline stays as the
+   edge that tells you where the region starts. */
+.wday:nth-child(5){border-right:var(--hair) solid var(--hairline-strong)}
+
+.scroller{position:relative;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;
+          overscroll-behavior-y:contain;background:var(--band-a)}
+.canvas{position:relative;width:100%}
+
+/* c1 — the month boundary is never a rule. Every row paints the SAME three-stop
+   ramp: it enters at the midpoint between the previous row's band and its own,
+   holds its own band across the middle, and leaves at the midpoint between its
+   own band and the next row's. The bottom pixel of row N and the top pixel of
+   row N+1 are therefore the identical mixed colour, so the 88px cross-fade is
+   continuous and monotonic with no step at the seam. Row height is constant, so
+   scroll velocity never changes. Bands.applyTo computes the two midpoints. */
+.wrow{position:absolute;top:0;left:0;right:0;height:var(--week-h);
+      display:grid;grid-template-columns:repeat(7,1fr);
+      background-image:linear-gradient(to bottom,
+        var(--b-in) 0,
+        var(--b-own) var(--band-fade),
+        var(--b-own) calc(100% - var(--band-fade)),
+        var(--b-out) 100%);
+      contain:layout style paint}
+
+.day{position:relative;min-width:0;
+     border-right:var(--hair) solid var(--hairline);
+     border-bottom:var(--hair) solid var(--hairline)}
+.day:nth-child(7){border-right:0}
+.day:nth-child(5){border-right-color:var(--hairline-strong)}   /* Fri | Sat */
+/* the zone itself. It is a background-COLOR on the cell, while holiday/today
+   are the ::before wash, so the two composite instead of replacing each other:
+   a holiday Saturday keeps its own colour and stays inside the weekend band. */
+.day:nth-child(6),.day:nth-child(7){background-color:var(--wash-weekend)}
+/* on the last row of a month the horizontal hairline is suppressed, so the
+   boundary is expressed by shade alone — no rule, no double edge (c1) */
+.wrow.is-monthedge .day{border-bottom-color:transparent}
+.day::before{content:"";position:absolute;inset:0;background:var(--wash,transparent);
+             pointer-events:none}
+.day.is-holiday{--wash:var(--wash-holiday)}      /* c5: colour only, no name */
+.day.is-today{--wash:var(--wash-today)}
+:root[data-off~="holiday"] .day.is-holiday{--wash:transparent}
+
+/* one left margin for the whole cell: the number's box, the marks under it and
+   the "+N more" all start on the same --chip-inset column, so the empty space
+   to the left of a cell's contents is a single straight edge */
+.daynum{position:absolute;left:var(--chip-inset);top:6px;width:var(--daynum-box);height:var(--daynum-box);
+        display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;
+        border-radius:var(--r-today);background:none;cursor:pointer;
+        font-size:var(--t-day-s);font-weight:var(--t-day-w);letter-spacing:var(--t-day-ls);
+        line-height:var(--t-day-lh);color:var(--text-1);z-index:2}
+.day.is-past .daynum{color:var(--text-past)}          /* c4: ink only, never fill */
+.day.is-today .daynum{font-weight:var(--t-today-w);background:var(--tint-today)}
+.day.is-sel .daynum{box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--accent-ink);
+                    font-weight:600}
+.daynum:hover{background:var(--surface-hover)}
+.monthtag{position:absolute;left:calc(var(--chip-inset) + var(--daynum-box) + 3px);top:8px;
+          font-size:11px;font-weight:600;
+          letter-spacing:-.004em;color:var(--text-2);pointer-events:none;z-index:2}
+.day.is-past .monthtag{color:var(--text-past)}
+
+.chips{position:absolute;left:var(--chip-inset);right:var(--chip-inset);
+       top:var(--chip-strip-top);bottom:var(--chip-bottom-pad)}
+.rowspans{position:absolute;left:0;right:0;top:var(--chip-strip-top);
+          bottom:var(--chip-bottom-pad);pointer-events:none;z-index:1}
+.rowspans>*{pointer-events:auto}
+
+/* ---- the chip: colour by PROPERTY + icon, always together (c2,c3) -------
+   Slot position is a custom property, never a rebuilt style attribute — that
+   is what lets a filter toggle re-pack a row with one write per chip (c6).
+   The title is neutral ink at every size; the whole colour signal lives in the
+   4px rail and the 12px glyph, which is why the grid stays quiet at density. */
+.chip{position:absolute;left:0;right:0;top:calc(var(--slot,0) * var(--chip-pitch));
+      height:var(--chip-h);display:flex;align-items:center;gap:5px;
+      padding:0 6px 0 10px;border:0;border-radius:var(--r-chip);
+      background:var(--cat-bg);color:var(--text-1);
+      font-size:var(--t-chip-s);font-weight:var(--t-chip-w);letter-spacing:var(--t-chip-ls);
+      line-height:var(--t-chip-lh);text-align:left;overflow:hidden;cursor:pointer;
+      white-space:nowrap}
+.chip::before{content:"";position:absolute;left:0;top:0;bottom:0;width:var(--chip-rail,3px);
+              background:var(--cat-dot);border-radius:var(--r-chip) 0 0 var(--r-chip)}
+/* the pointer target grows into the 4px gutter between chips but never past
+   its midpoint, so two stacked chips can never claim the same pixel */
+.chip::after{content:"";position:absolute;left:0;right:0;top:-2px;bottom:-2px}
+.chip-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.chip-time{flex:0 0 auto;font-size:var(--t-time-s);font-weight:var(--t-time-w);
+           letter-spacing:var(--t-time-ls);color:var(--text-2)}
+.chip .ico{color:var(--cat-dot)}
+/* multi-day bars need mass to read as one object across seven cells, so they
+   get a translucent tint derived from their own rail hue */
+.chip.is-span{--chip-rail:4px;background:var(--cat-mass);
+              box-shadow:inset 0 0 0 var(--hair) var(--cat-bd);
+              left:calc(var(--c0) / 7 * 100% + var(--chip-inset));
+              right:auto;width:calc(var(--cw) / 7 * 100% - var(--chip-inset) * 2)}
+.chip.is-cont-l{border-top-left-radius:1px;border-bottom-left-radius:1px}
+.chip.is-cont-l::before{display:none}
+.chip.is-cont-r{border-top-right-radius:1px;border-bottom-right-radius:1px}
+/* c4/past — the FILL fades toward the band it sits on and the title drops to
+   --text-past (4.10:1 on band-a, 3.80:1 on band-b). The whole object recedes,
+   not just the rail. */
+.chip.is-past{--cat-bg:color-mix(in srgb,var(--b-own,var(--band-a)) var(--past-fill),var(--cat-bg-base));
+              --cat-dot:color-mix(in srgb,var(--text-past) 42%,var(--cat-dot-base));
+              --mark-fill:88%;          /* the compact mark's body, same idea */
+              color:var(--text-past)}
+.chip.is-past .chip-time{color:var(--text-past)}
+.chip.is-task{background:transparent;box-shadow:inset 0 0 0 var(--hair) var(--cat-bd)}
+.chip.is-task.is-done .chip-title{text-decoration:line-through;color:var(--text-3)}
+/* a search non-match is inert, not invisible: the hue is removed and the whole
+   object — rail, glyph and title — drops to --text-past, which clears 3.9:1
+   light / 6.4:1 dark against every cell it can sit on. Never opacity, so it
+   stays as legible as it is uninteresting. */
+.chip.is-nomatch{--cat-bg:transparent;--cat-dot:var(--text-past);
+                 color:var(--text-past);box-shadow:none;pointer-events:none}
+.chip.is-nomatch .chip-time{color:var(--text-past)}
+@media (hover:hover){
+  .chip:hover{background:color-mix(in srgb,var(--cat-dot) 13%,var(--cat-bg));
+              box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cat-dot) 40%,transparent)}
+}
+@media (prefers-reduced-motion:no-preference){
+  .chip{transition:background .12s ease,box-shadow .12s ease,transform .12s ease}
+  .chip:hover{transform:translateY(-1px)}
+}
+.chip.is-flash,.wv-ev.is-flash{animation:chipflash .9s ease-out 1}
+@keyframes chipflash{0%{box-shadow:inset 0 0 0 2px var(--accent),0 0 0 4px var(--tint-accent-soft)}
+                     100%{box-shadow:inset 0 0 0 var(--hair) var(--cat-bd)}}
+
+.more{position:absolute;left:0;top:calc(var(--slot,0) * var(--chip-pitch));height:18px;
+      display:inline-flex;align-items:center;gap:4px;
+      padding:0 6px;border:0;border-radius:5px;background:none;color:var(--text-2);
+      font-size:var(--t-more-s);font-weight:var(--t-more-w);letter-spacing:var(--t-more-ls);
+      cursor:pointer}
+.more[hidden]{display:none}
+.more:hover{background:var(--surface-hover);color:var(--text-1)}
+.day.is-past .more{color:var(--text-past)}
+
+/* ---- COMPACT DENSITY (the shipped default) ------------------------------
+   A single-day event collapses to an 18x11 mark: a 2px category rail, an 11px
+   silhouette, nothing else. The glyph is NOT shrunk with the box — at 11px it
+   is already at the size where eight filled silhouettes stop being separable,
+   so the box tightens around it and the rail thins instead. What is spent is
+   surface, never legibility. The kind is still read from colour + icon with no
+   text and no interaction (c2) and a past mark still recedes with the rest
+   (c4); the title moves to the hover tooltip, the popover and the agenda rail,
+   and the accessible name is carried by aria-label so hiding the text costs
+   nothing to a screen reader. Multi-day bars keep their title — a bar three
+   columns wide has the room and needs the noun to read as one object.
+
+   EVERY mark takes the SAME body, and it carries NO hue at all: 72% of the
+   row's own band colour. Three consequences, all of them load-bearing.
+     · Uniformity. The three "tinted" categories stop looking like a different
+       species from the five untinted ones — a cell holding four kinds now
+       varies in exactly one dimension, hue, instead of three.
+     · Contrast. The body pulls the local background back TOWARD the plain
+       band and away from the mid-tone rails, in both themes (light: toward
+       white; dark: toward #1E1E20). A rail on a holiday or today cell is
+       therefore MORE legible than it was against the bare wash — measured
+       min rail contrast 3.06 light / 3.70 dark on the worst cell there is
+       (band-b + weekend + holiday), against 2.65 / 3.20 for the same rails on
+       a bare washed cell. 72% rather than 62% because the body is the only
+       lever that lifts that worst cell without touching a hue: the light
+       ladder is already spaced as tightly as c8 allows, so the rails cannot
+       be darkened any further to buy contrast.
+     · Past (c4). .chip.is-past raises --mark-fill to 88%, so the body
+       dissolves into the band while --cat-dot mutes the rail and the glyph
+       together. The whole object recedes, not one part of it.
+
+   Three marks now occupy 51px of a 118px row where four text chips took 96px,
+   and 18px of a ~160px column where they took all of it — with a 6px gap
+   between them and 10px of cell padding on each side. The cell is spent the
+   other way round from most calendars: the objects are the small part of it
+   and the emptiness is the large part, and the emptiness is what has to look
+   deliberate. */
+:root[data-density="compact"] .chip:not(.is-span){
+  right:auto;width:var(--mark-w);padding:0 2px 0 4px;gap:0;justify-content:center;
+  --chip-rail:var(--mark-rail);
+  background:color-mix(in srgb,var(--b-own,var(--band-a)) var(--mark-fill,72%),transparent)}
+/* The rail is drawn INSIDE the chip, so the chip's own rounding is what
+   shapes it: a 5px radius on an 11px-tall box has its top and bottom corners
+   almost meeting, and a 2px rail clipped by that curve stops being a bar and
+   becomes a crescent floating beside the glyph. Two changes make it a rail
+   again — a 3px body radius, and no clip at all on the mark (there is no text
+   in a mark to clip; the title is display:none and the glyph is exactly the
+   content box). Dropping the clip is also what finally lets .chip::after
+   reach into the gutter the way it always claimed to. */
+:root[data-density="compact"] .chip:not(.is-span){overflow:visible;border-radius:3px}
+:root[data-density="compact"] .chip:not(.is-span)::before{border-radius:1px}
+:root[data-density="compact"] .chip:not(.is-span) .ico{--ico:11px}
+:root[data-density="compact"] .chip:not(.is-span) .chip-title{display:none}
+:root[data-density="compact"] .chip .chip-time{display:none}
+/* a multi-day bar is the one compact object that still carries a noun, so it
+   keeps a text-sized box of its own rather than the mark's 12px lane */
+:root[data-density="compact"] .chip.is-span{height:15px;font-size:11px;gap:4px;
+  padding-left:9px;line-height:15px}
+/* the overflow button is part of the same list as the marks, so it starts on
+   the same left edge they do and carries no more ink than they do — at 600
+   weight and --text-2 it was the heaviest object in a cell of 20px marks */
+:root[data-density="compact"] .more{height:15px;font-size:10.5px;font-weight:500;
+  color:var(--text-3);padding:0 5px 0 1px}
+:root[data-density="compact"] .day.is-past .more{color:var(--text-past)}
+
+/* ---- COMFORTABLE DENSITY -------------------------------------------------
+   Same restraint, more words. The fill of the three tinted categories is cut
+   to 62% of its opacity so a full-width chip carries no more colour mass than
+   a mark does, and the five untinted ones are unaffected (a mix of
+   transparent with transparent is still transparent). The text sits on a
+   lighter version of a fill that already cleared 4.5:1, and the band under it
+   clears it too, so every intermediate value does as well. */
+:root[data-density="comfortable"] .chip:not(.is-span):not(.is-task){
+  background:color-mix(in srgb,var(--cat-bg) 62%,transparent)}
+/* a task mark drops its outline in compact: with every mark on the same body
+   the checkbox glyph is already the whole signal, and one boxed object among
+   four unboxed ones was the loudest thing in the cell. In comfortable the
+   outline stays — a task IS a box there — but at 32% of the rail hue instead
+   of 50%, so it stops being the heaviest object on the grid. */
+:root[data-density="compact"] .chip.is-task:not(.is-span){box-shadow:none}
+:root[data-density="comfortable"] .chip.is-task:not(.is-span){
+  box-shadow:inset 0 0 0 var(--hair) color-mix(in srgb,var(--cat-dot) 32%,transparent)}
+/* the density rules above outrank .chip:hover, so hover is restated at their
+   own weight — the affordance is not allowed to depend on rule order */
+@media (hover:hover){
+  :root[data-density="compact"] .chip:not(.is-span):hover,
+  :root[data-density="comfortable"] .chip:not(.is-span):not(.is-task):hover{
+    background:color-mix(in srgb,var(--cat-dot) 24%,transparent)}
+}
+
+/* ==========================================================================
+   6. WEEK VIEW
+   ========================================================================== */
+.weekview{position:absolute;inset:0;display:none;flex-direction:column;background:var(--band-a)}
+.main[data-view="week"] .weekview{display:flex}
+.main[data-view="week"] .monthstack{visibility:hidden;pointer-events:none}
+.wv-head{display:grid;grid-template-columns:var(--hourcol-w) repeat(7,1fr);
+         border-bottom:var(--hair) solid var(--hairline);background:var(--surface);flex:0 0 auto}
+.wv-hcell{padding:6px 0 6px 10px;border-left:var(--hair) solid var(--hairline);position:relative}
+.wv-hcell:first-child{border-left:0}
+.wv-hw{font-size:var(--t-wday-s);font-weight:var(--t-wday-w);letter-spacing:var(--t-wday-ls);
+       color:var(--text-2)}
+.wv-hcell.is-weekend .wv-hw{color:var(--text-3)}
+.wv-hd{font-size:17px;font-weight:600;letter-spacing:-.018em;color:var(--text-1);
+       display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;
+       border-radius:8px;margin-top:1px;font-variant-numeric:var(--f-num)}
+.wv-hcell.is-past .wv-hw,.wv-hcell.is-past .wv-hd{color:var(--text-past)}
+.wv-hcell.is-today .wv-hd{background:var(--tint-today);font-weight:700;color:var(--text-1)}
+/* the weekend zone, same wash the month grid uses. It is declared BEFORE the
+   holiday and today rules so a weekend holiday still shows the holiday. */
+.wv-hcell.is-weekend{background:var(--wash-weekend)}
+.wv-hcell.is-holiday{background:var(--wash-holiday)}
+.wv-allday{display:grid;grid-template-columns:var(--hourcol-w) repeat(7,1fr);
+           border-bottom:var(--hair) solid var(--hairline);position:relative;flex:0 0 auto;
+           min-height:24px;background:var(--surface)}
+.wv-allday-lab{font-size:10.5px;font-weight:600;color:var(--text-3);padding:5px 8px 0 0;
+               text-align:right;letter-spacing:.01em}
+.wv-allday-cell{border-left:var(--hair) solid var(--hairline)}
+.wv-allday-layer{position:absolute;left:var(--hourcol-w);right:0;top:3px;bottom:3px;
+                 --chip-inset:3px}
+.wv-scroll{flex:1;min-height:0;overflow-y:auto;position:relative}
+.wv-grid{position:relative;display:grid;grid-template-columns:var(--hourcol-w) repeat(7,1fr);
+         height:calc(24 * var(--hour-h))}
+.wv-hourcol{position:relative}
+.hour-label{position:absolute;right:8px;transform:translateY(-6px);font-size:var(--t-hour-s);
+            font-weight:var(--t-hour-w);letter-spacing:var(--t-hour-ls);color:var(--text-3)}
+.wv-col{position:relative;border-left:var(--hair) solid var(--hairline);
+  background-image:
+    repeating-linear-gradient(to bottom,var(--hairline) 0,var(--hairline) var(--hair),
+      transparent var(--hair),transparent var(--hour-h)),
+    repeating-linear-gradient(to bottom,transparent 0,transparent calc(var(--hour-h)/2),
+      color-mix(in srgb,var(--hairline) 40%,transparent) calc(var(--hour-h)/2),
+      color-mix(in srgb,var(--hairline) 40%,transparent) calc(var(--hour-h)/2 + var(--hair)),
+      transparent calc(var(--hour-h)/2 + var(--hair)),transparent var(--hour-h))}
+/* the same Fri|Sat seam the month grid uses — an existing hairline darkened,
+   never a new tint */
+.wv-hcell:nth-child(7),.wv-allday-cell:nth-child(7),.wv-col[data-col="5"]{
+  border-left-color:var(--hairline-strong)}
+.wv-allday-cell:nth-child(7),.wv-allday-cell:nth-child(8),
+.wv-col[data-col="5"],.wv-col[data-col="6"]{background-color:var(--wash-weekend)}
+.wv-col.is-holiday{background-color:var(--wash-holiday)}
+:root[data-off~="holiday"] .wv-col.is-holiday{background-color:transparent}
+:root[data-off~="holiday"] .wv-hcell.is-holiday{background-color:transparent}
+.wv-col.is-today{background-color:var(--wash-today)}
+/* geometry lives in custom properties so a filter toggle can re-pack the
+   columns with attribute writes on the SAME nodes — no rebuild (c6) */
+.wv-ev{position:absolute;display:flex;flex-direction:column;gap:0;border:0;overflow:hidden;
+       top:calc(var(--t,0) * 1px);height:calc(var(--h,20) * 1px);
+       left:calc(var(--l,0) * 1% + 2px);width:calc(var(--w,100) * 1% - 5px);z-index:var(--z,1);
+       border-radius:6px;padding:2px 6px 2px 10px;background:var(--cat-block);color:var(--text-1);
+       box-shadow:inset 0 0 0 var(--hair) var(--cat-bd);text-align:left;cursor:pointer}
+.wv-ev::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;
+               background:var(--cat-dot);border-radius:6px 0 0 6px}
+.wv-ev .t{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:500;
+          letter-spacing:-.004em;line-height:14px;overflow:hidden;white-space:nowrap}
+.wv-ev .t span{overflow:hidden;text-overflow:ellipsis}
+.wv-ev .ico{color:var(--cat-dot)}
+.wv-ev .m{font-size:11px;font-weight:400;letter-spacing:.004em;color:var(--text-2);
+          line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wv-ev.is-tiny{flex-direction:row;align-items:center;gap:5px;padding-top:0;padding-bottom:0}
+.wv-ev.is-tiny .m{display:none}
+/* degradation order when a concurrency slot gets narrow: time, then title —
+   the icon and the rail never go, so c2 survives every width */
+.wv-ev.is-narrow{padding-left:8px;padding-right:2px}
+.wv-ev.is-narrow .m{display:none}
+.wv-ev.is-narrow .t span{display:none}
+/* the cascade tab: a ~26px spine carrying the rail and the glyph. It is never
+   a blank fill, because there is no fill wide enough to read as one — the
+   chip that sits on top of it is the one holding the words. */
+.wv-ev.is-tab{width:calc(var(--w,20) * 1% - 2px);padding:2px 0 2px 6px;
+              border-radius:6px 3px 3px 6px}
+.wv-ev.is-tab .t{gap:0}
+.wv-ev.is-tab .t span,.wv-ev.is-tab .m{display:none}
+.wv-ev.is-past{--cat-bg:color-mix(in srgb,var(--band-a) var(--past-fill),var(--cat-bg-base));
+               --cat-dot:color-mix(in srgb,var(--text-past) 42%,var(--cat-dot-base));
+               color:var(--text-past)}
+.wv-ev.is-past .m{color:var(--text-past)}
+.wv-ev.is-nomatch{--cat-bg:transparent;--cat-dot:var(--text-past);
+                  color:var(--text-past);pointer-events:none}
+.wv-ev.is-nomatch .m{color:var(--text-past)}
+.nowline{position:absolute;left:0;right:0;height:0;border-top:2px solid var(--now-line);
+         z-index:6;pointer-events:none}
+.nowline::before{content:"";position:absolute;left:-3px;top:-4px;width:7px;height:7px;
+                 border-radius:50%;background:var(--now-line)}
+
+/* ==========================================================================
+   7. AGENDA / TASKS RAIL — the unified calendar + tasks read
+   ========================================================================== */
+.rail-head{padding:var(--s-3) var(--s-3) var(--s-2);border-bottom:var(--hair) solid var(--hairline)}
+.rail-date{font-size:15px;font-weight:600;letter-spacing:-.014em;color:var(--text-1)}
+.rail-sub{font-size:11.5px;font-weight:400;color:var(--text-2);margin-top:1px}
+.rail-scroll{flex:1;min-height:0;overflow-y:auto;padding:var(--s-1) var(--s-2) var(--s-8)}
+.ag-sect{display:flex;align-items:center;gap:var(--s-2);font-size:var(--t-sect-s);
+         font-weight:var(--t-sect-w);letter-spacing:var(--t-sect-ls);color:var(--text-3);
+         margin:var(--s-3) 0 var(--s-1) var(--s-1h)}
+.ag-sect .n{font-variant-numeric:var(--f-num);color:var(--text-3);opacity:.8}
+.ag-item{display:flex;gap:var(--s-2);align-items:stretch;width:100%;padding:var(--s-1h);
+         border:0;border-radius:9px;background:none;text-align:left;cursor:pointer}
+.ag-item:hover{background:var(--surface-hover)}
+.ag-rail{width:4px;border-radius:2px;background:var(--cat-dot);flex:0 0 auto}
+.ag-item.is-past .ag-rail{background:color-mix(in srgb,var(--text-past) 42%,var(--cat-dot))}
+.ag-body{flex:1;min-width:0}
+.ag-title{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:500;
+          letter-spacing:-.004em;color:var(--text-1)}
+.ag-title .ico{color:var(--cat-dot)}
+.ag-group[hidden]{display:none}
+.ag-title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-item.is-past .ag-title{color:var(--text-past)}
+.ag-meta{font-size:11px;color:var(--text-2);margin-top:1px;display:flex;align-items:center;gap:5px}
+.ag-empty{padding:var(--s-2) var(--s-1h);font-size:12.5px;color:var(--text-3)}
+.ag-empty[hidden]{display:none}
+.task-box{width:15px;height:15px;flex:0 0 auto;border-radius:5px;margin-top:1px;
+          border:1.5px solid var(--hairline-strong);display:grid;place-items:center;
+          color:transparent;background:none;cursor:pointer;padding:0}
+.task-box:hover{border-color:var(--accent)}
+.ag-item.is-done .task-box{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+.ag-item.is-done .ag-title{text-decoration:line-through;color:var(--text-3)}
+
+/* ==========================================================================
+   8. EMPTY STATE / SKELETON / POPOVER
+   ========================================================================== */
+.empty{position:absolute;left:0;right:0;top:var(--wdayrow-h);bottom:0;z-index:8;
+       display:grid;place-content:center;justify-items:center;gap:var(--s-2);
+       padding:var(--s-6);text-align:center;pointer-events:none;
+       background:color-mix(in srgb,var(--band-a) 82%,transparent)}
+.empty[hidden]{display:none}
+.empty-mark{width:26px;height:1.5px;background:var(--hairline-strong);border-radius:2px;
+            margin-bottom:var(--s-2)}
+.empty-title{font-size:15px;font-weight:600;letter-spacing:-.012em;color:var(--text-1);margin:0}
+.empty-sub{font-size:12.5px;color:var(--text-2);margin:0;max-width:34ch}
+.empty-act{pointer-events:auto;margin-top:var(--s-3);font-size:12.5px;font-weight:500;
+           color:var(--text-1);background:var(--surface-raised);
+           border:var(--hair) solid var(--hairline-strong);border-radius:8px;padding:6px 14px;
+           cursor:pointer}
+.empty-act:hover{background:var(--surface-hover)}
+.empty[data-variant="free"] .empty-act{display:none}
+.empty[data-variant="free"] .empty-mark{width:6px;height:6px;border-radius:50%}
+
+.skel{position:absolute;left:0;right:0;top:var(--wdayrow-h);bottom:0;z-index:9;
+      display:grid;grid-template-columns:repeat(7,1fr);grid-auto-rows:var(--week-h);
+      background:var(--band-a);overflow:hidden}
+.skel[data-on="false"]{display:none}
+.skel-cell{padding:var(--s-1h) var(--s-2);display:flex;flex-direction:column;gap:5px;
+           border-right:var(--hair) solid var(--hairline);
+           border-bottom:var(--hair) solid var(--hairline)}
+.sk{border-radius:5px;background:var(--skel);position:relative;overflow:hidden}
+.sk-num{width:16px;height:12px;border-radius:3px;margin-bottom:5px}
+.sk-chip{height:16px;width:100%}
+.sk-chip.w70{width:70%}
+.sk-chip.w45{width:45%}
+.sk::after{content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(90deg,transparent,var(--skel-hi),transparent);
+  animation:sk-shim 1.25s linear infinite}
+@keyframes sk-shim{to{transform:translateX(100%)}}
+
+.pop{position:fixed;z-index:60;width:272px;padding:var(--s-3);border-radius:var(--r-panel);
+     background:var(--surface-raised);border:var(--hair) solid var(--hairline-strong);
+     box-shadow:var(--shadow-pop)}
+/* zero specificity: any [data-cat="..."] binding on the same element wins, so
+   the popover dot and its 15px glyph carry the real category colour */
+:where(.pop){--cat-dot:var(--text-2)}
+.pop[hidden]{display:none}
+.pop-head{display:flex;align-items:center;gap:var(--s-2)}
+.pop-dot{width:10px;height:10px;border-radius:3px;background:var(--cat-dot);flex:0 0 auto}
+.pop-icon{width:15px;height:15px;flex:0 0 auto;color:var(--cat-dot)}
+.pop-title{flex:1;min-width:0;margin:0;font-size:14px;font-weight:600;letter-spacing:-.012em;
+           color:var(--text-1);overflow-wrap:anywhere}
+.pop-x{background:none;border:0;color:var(--text-3);cursor:pointer;padding:2px;border-radius:6px;
+       display:grid;place-items:center}
+.pop-x:hover{color:var(--text-1);background:var(--surface-hover)}
+.pop-meta{margin:var(--s-3) 0 0;display:grid;gap:6px;font-size:12.5px}
+.pop-meta>div{display:grid;grid-template-columns:62px 1fr;gap:var(--s-2)}
+.pop-meta>div[hidden]{display:none}
+.pop-meta dt{color:var(--text-3);margin:0}
+.pop-meta dd{margin:0;color:var(--text-1)}
+.pop-note{margin:var(--s-3) 0 0;font-size:12.5px;color:var(--text-2)}
+.pop-note[hidden]{display:none}
+.pop-list{margin:var(--s-2) 0 0;padding:0;list-style:none;max-height:264px;overflow-y:auto;
+          display:flex;flex-direction:column;gap:1px}
+.pop-list[hidden]{display:none}
+.pop-arrow{position:absolute;width:10px;height:10px;rotate:45deg;background:var(--surface-raised);
+           border:var(--hair) solid var(--hairline-strong)}
+.pop[data-flip="below"] .pop-arrow{top:-6px;border-right:0;border-bottom:0}
+.pop[data-flip="above"] .pop-arrow{bottom:-6px;border-left:0;border-top:0}
+.pop[data-flip="side"] .pop-arrow{display:none}
+
+/* ==========================================================================
+   9. RESPONSIVE — the topbar sheds in a fixed order as width runs out:
+      segment labels → search → the category strip (the popover behind the
+      filter button keeps every one of its functions) → the quick-add field,
+      which drops to a sheet under the bar behind a + button.
+      In the grid the order is unchanged: time → title → (icon & rail never).
+   ========================================================================== */
+@media (max-width:1360px){
+  :root{--rail-w:236px}
+  .seg-t{display:none}
+  .seg button{padding:0 9px}
+  #btnToday{padding:0 9px}
+  .qawrap{flex-basis:220px}
+}
+@media (max-width:1180px){
+  .app{grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "main"}
+  .rail{display:none}
+}
+@media (max-width:1040px){
+  .searchbox{width:138px}
+  .searchbox kbd{display:none}
+}
+@media (max-width:920px){
+  :root{--week-h:112px}
+  .chip-time{display:none}          /* degradation step 1: the time goes first */
+  .searchbox{display:none}
+}
+@media (max-width:820px){
+  /* the filter chip keeps its word, just a shorter one — it is the only thing
+     in the bar that reports state, so it is never the control that is shed */
+  .fchip{max-width:96px;padding:0 8px;gap:5px}
+}
+@media (max-width:720px){
+  :root{--week-h:106px}
+  /* the title layers are absolutely positioned, so the wrapper has no natural
+     width — without a floor the flex spacers collapse the month name away */
+  .titlewrap{min-width:92px}
+  .title-m{font-size:18px}
+  .title-y{display:none}
+  /* the quick-add becomes a sheet under the bar, opened by the + button */
+  .qawrap{position:absolute;left:var(--s-2);right:var(--s-2);top:100%;max-width:none;
+          margin-top:var(--s-2);z-index:31;display:none}
+  .topbar[data-qa="open"] .qawrap{display:block}
+  .qa-preview{width:100%}
+}
+@media (min-width:721px){ #btnQa{display:none} }
+/* last things to go: the Today button and the filter chip's WORD. The chip
+   itself never goes — with the text dropped it still reports the state by
+   colour (accent fill when something is hidden, the soloed category's own
+   glyph and hue when one is isolated), which is at least what the round-3
+   funnel-plus-dot conveyed in the same space. The T key, the month title and
+   every filter action behind the chip stay. */
+@media (max-width:520px){
+  #btnToday{display:none}
+  .titlewrap{min-width:64px}
+  .fchip{max-width:none;padding:0 8px;gap:0}
+  .fchip-t{display:none}
+}
+@media (pointer:coarse){
+  :root[data-density="compact"]{--chip-h:17px;--chip-pitch:21px;--chip-strip-top:30px;
+                                --week-h:126px;--mark-w:28px;--daynum-box:24px}
+  :root[data-density="comfortable"]{--chip-h:22px;--chip-pitch:26px;--chip-strip-top:30px;
+                                    --week-h:130px}
+  .ovitem{height:36px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms !important;animation-iteration-count:1 !important;
+                       transition-duration:.001ms !important;scroll-behavior:auto !important}
+  .sk::after{display:none}
+}
+/* ==========================================================================
+   10. STACKING HELPERS
+   ========================================================================== */
+.monthstack{position:absolute;inset:0;display:flex;flex-direction:column}
+</style>
+</head>
+<body>
+
+<!-- ===================== ICON SPRITE (inline, currentColor only) ========= -->
+<svg class="ico-sprite" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-focus" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <path fill-rule="evenodd" d="M8 1.6a6.4 6.4 0 1 0 0 12.8A6.4 6.4 0 0 0 8 1.6Zm0 3.9a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z"/>
+</symbol>
+<symbol id="i-meeting" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <rect x="6.2" y="1.4" width="8.4" height="8.4" rx="2.3"/>
+  <rect x="1.4" y="6.2" width="8.4" height="8.4" rx="2.3"/>
+</symbol>
+<symbol id="i-personal" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <path d="M8 1.2 15 7.3v6.1a1.4 1.4 0 0 1-1.4 1.4H2.4A1.4 1.4 0 0 1 1 13.4V7.3Z"/>
+</symbol>
+<symbol id="i-travel" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <path d="M15.2 1.1 6.4 9.5 8.9 15Z"/><path d="M15.2 1.1.8 6.7l5.6 2.8Z"/>
+</symbol>
+<symbol id="i-health" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <rect x="6.1" y="1.2" width="3.8" height="13.6" rx="1.7"/><rect x="1.2" y="6.1" width="13.6" height="3.8" rx="1.7"/>
+</symbol>
+<symbol id="i-deadline" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <rect x="2.6" y="1.2" width="2.2" height="13.6" rx="1.1"/>
+  <path d="M5.6 2.2 14.2 5.6 5.6 9Z"/>
+</symbol>
+<symbol id="i-social" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <path d="M13.4 1.4H2.6A2.2 2.2 0 0 0 .4 3.6v5.6a2.2 2.2 0 0 0 2.2 2.2h1.2v3.2l3.9-3.2h5.7a2.2 2.2 0 0 0 2.2-2.2V3.6a2.2 2.2 0 0 0-2.2-2.2Z"/>
+</symbol>
+<symbol id="i-holiday" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <path d="M8 .9l2.1 4.26 4.7.68-3.4 3.32.8 4.68L8 11.63 3.8 13.84l.8-4.68L1.2 5.84l4.7-.68Z"/>
+</symbol>
+<symbol id="i-task" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="1.9" y="1.9" width="12.2" height="12.2" rx="3.4"/><path d="M4.9 8.2 7 10.3 11.2 5.6"/>
+</symbol>
+<symbol id="i-recurring" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2.6 7.4V5.4a2 2 0 0 1 2-2h7.8"/><path d="M10.6 1.6 12.4 3.4 10.6 5.2"/>
+  <path d="M13.4 8.6v2a2 2 0 0 1-2 2H3.6"/><path d="M5.4 14.4 3.6 12.6 5.4 10.8"/>
+</symbol>
+<symbol id="i-video" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="1.6" y="4.2" width="9" height="7.6" rx="1.8"/><path d="M14.4 5.2v5.6L10.9 8Z" fill="currentColor" stroke="none"/>
+</symbol>
+<symbol id="i-chevron-left" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M9.8 3.6 5.4 8l4.4 4.4"/>
+</symbol>
+<symbol id="i-chevron-right" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M6.2 3.6 10.6 8l-4.4 4.4"/>
+</symbol>
+<symbol id="i-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.6 10.6 14.2 14.2"/>
+</symbol>
+<symbol id="i-filter" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2.2 4.4h3M8.6 4.4h5.2"/><circle cx="6.8" cy="4.4" r="1.5"/>
+  <path d="M2.2 8h6M12 8h1.8"/><circle cx="10.2" cy="8" r="1.5"/>
+  <path d="M2.2 11.6h1.8M7.4 11.6h6.4"/><circle cx="5.6" cy="11.6" r="1.5"/>
+</symbol>
+<symbol id="i-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="8" cy="8" r="3.1"/>
+  <path d="M8 1.3v1.6M8 13.1v1.6M1.3 8h1.6M13.1 8h1.6M3.3 3.3l1.1 1.1M11.6 11.6l1.1 1.1M12.7 3.3l-1.1 1.1M4.4 11.6l-1.1 1.1"/>
+</symbol>
+<symbol id="i-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M13.4 9.6A5.8 5.8 0 0 1 6.4 2.6 6.2 6.2 0 1 0 13.4 9.6Z"/>
+</symbol>
+<symbol id="i-close" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8"/>
+</symbol>
+<symbol id="i-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3.2 8.5 6.5 11.8 12.8 4.9"/>
+</symbol>
+<symbol id="i-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M8 3.2v9.6M3.2 8h9.6"/>
+</symbol>
+<symbol id="i-cal-month" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="2" y="3.2" width="12" height="10.8" rx="2"/><path d="M2 6.6h12M5.4 1.7v2.6M10.6 1.7v2.6"/>
+  <g fill="currentColor" stroke="none">
+    <circle cx="5.2" cy="9.3" r=".85"/><circle cx="8" cy="9.3" r=".85"/><circle cx="10.8" cy="9.3" r=".85"/>
+    <circle cx="5.2" cy="11.8" r=".85"/><circle cx="8" cy="11.8" r=".85"/><circle cx="10.8" cy="11.8" r=".85"/>
+  </g>
+</symbol>
+<symbol id="i-cal-week" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="2" y="3.2" width="12" height="10.8" rx="2"/><path d="M2 6.6h12M5.4 1.7v2.6M10.6 1.7v2.6"/>
+  <rect x="4.3" y="9.2" width="7.4" height="2.3" rx="1.15" fill="currentColor" stroke="none"/>
+</symbol>
+<symbol id="i-today-dot" viewBox="0 0 16 16" fill="currentColor" stroke="none"><circle cx="8" cy="8" r="3.2"/></symbol>
+<symbol id="i-dots" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <circle cx="3.4" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="12.6" cy="8" r="1.35"/>
+</symbol>
+<symbol id="i-den-compact" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <rect x="2" y="3" width="5" height="2.4" rx="1.2"/><rect x="2" y="6.8" width="5" height="2.4" rx="1.2"/>
+  <rect x="2" y="10.6" width="5" height="2.4" rx="1.2"/>
+</symbol>
+<symbol id="i-den-comfy" viewBox="0 0 16 16" fill="currentColor" stroke="none">
+  <rect x="2" y="3" width="12" height="2.4" rx="1.2"/><rect x="2" y="6.8" width="12" height="2.4" rx="1.2"/>
+  <rect x="2" y="10.6" width="12" height="2.4" rx="1.2"/>
+</symbol>
+</defs></svg>
+
+<div class="app" id="app">
+
+  <!-- ============================ TOPBAR ============================ -->
+  <header class="topbar" id="topbar">
+    <div class="titlewrap">
+      <div class="title-layer" id="titleA"><span class="title-m"></span><span class="title-y"></span></div>
+      <div class="title-layer" id="titleB"><span class="title-m"></span><span class="title-y"></span></div>
+    </div>
+
+    <!-- one navigation cluster, not three separate controls -->
+    <div class="navgrp">
+      <button class="iconbtn" id="btnPrev" aria-label="Previous">
+        <svg class="ico ico-16"><use href="#i-chevron-left"/></svg></button>
+      <button class="iconbtn" id="btnNext" aria-label="Next">
+        <svg class="ico ico-16"><use href="#i-chevron-right"/></svg></button>
+      <button class="btn" id="btnToday" title="Today (T)">
+        <svg class="ico ico-10"><use href="#i-today-dot"/></svg>Today</button>
+    </div>
+
+    <div class="tb-spacer"></div>
+
+    <!-- quick add: in the bar, as it is in the product this is measured against -->
+    <button class="iconbtn" id="btnQa" type="button" aria-expanded="false" aria-controls="qaWrap"
+            aria-label="Add an event">
+      <svg class="ico ico-16"><use href="#i-plus"/></svg></button>
+    <div class="qawrap" id="qaWrap">
+      <div class="qa-field">
+        <svg class="ico ico-14" aria-hidden="true"><use href="#i-plus"/></svg>
+        <input id="qaInput" type="text" autocomplete="off" spellcheck="false"
+               placeholder="Tomorrow 3pm team sync" aria-label="Add an event in plain language"
+               aria-describedby="qaPreview">
+      </div>
+      <div class="qa-preview" id="qaPreview" data-on="false" data-ok="false" data-empty="true"
+           aria-live="polite">
+        <span class="qa-pv-chip" id="qaChip" data-cat="meeting">
+          <svg class="ico ico-10"><use href="#i-meeting" id="qaChipUse"/></svg>
+          <span id="qaChipTitle">Team sync</span></span>
+        <div class="qa-pv-meta" id="qaMeta"></div>
+        <p class="qa-hint">"friday 12:30 lunch with Sam" · "deadline monday" · "gym tomorrow 7pm"</p>
+      </div>
+    </div>
+
+    <div class="tb-spacer"></div>
+
+    <!-- ONE filter control. It replaces a nine-glyph strip and a separate
+         funnel button, and it says the filter state in words at rest so
+         nothing has to be opened to read it. -->
+    <button class="fchip" id="btnFilter" type="button" aria-expanded="false"
+            aria-controls="filterPop" data-state="all" aria-label="Filter categories">
+      <svg class="ico ico-12" aria-hidden="true"><use href="#i-filter" id="fchipUse"/></svg>
+      <span class="fchip-t" id="fchipText">All</span></button>
+
+    <label class="searchbox" for="qSearch">
+      <svg class="ico ico-14"><use href="#i-search"/></svg>
+      <input id="qSearch" type="search" placeholder="Search events" autocomplete="off"
+             aria-label="Search events"><kbd>/</kbd>
+    </label>
+
+    <div class="seg" role="group" aria-label="Switch view">
+      <button id="btnMonth" data-view="month" aria-pressed="true" aria-label="Month view (M)">
+        <svg class="ico ico-14"><use href="#i-cal-month"/></svg><span class="seg-t">Month</span></button>
+      <button id="btnWeek" data-view="week" aria-pressed="false" aria-label="Week view (W)">
+        <svg class="ico ico-14"><use href="#i-cal-week"/></svg><span class="seg-t">Week</span></button>
+    </div>
+
+    <!-- the two appearance switches. Neither one is used more than once in a
+         session, so neither one earns a permanent seat on the bar. -->
+    <div class="ovwrap">
+      <button class="iconbtn" id="btnMore" type="button" aria-expanded="false"
+              aria-controls="ovMenu" aria-label="More options" title="More options">
+        <svg class="ico ico-16"><use href="#i-dots"/></svg></button>
+      <div class="ovmenu" id="ovMenu" role="menu" aria-label="More options" hidden>
+        <button class="ovitem" id="btnDensity" type="button" role="menuitem">
+          <svg class="ico ico-14" aria-hidden="true"><use href="#i-den-comfy" id="densityUse"/></svg>
+          <span id="densityLabel">Comfortable density</span><kbd>D</kbd></button>
+        <button class="ovitem" id="btnTheme" type="button" role="menuitem" aria-pressed="false">
+          <svg class="ico ico-14" aria-hidden="true"><use href="#i-moon" id="themeUse"/></svg>
+          <span id="themeLabel">Dark theme</span></button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ============================= MAIN ============================= -->
+  <main class="main" id="cal" data-view="month">
+    <div class="monthstack">
+      <div class="wdayrow" id="wdayRow" aria-hidden="true"></div>
+      <div class="scroller" id="scroller" tabindex="0" role="grid"
+           aria-label="Month calendar, continuous scroll">
+        <div class="canvas" id="canvas"></div>
+      </div>
+    </div>
+
+    <section class="weekview" aria-label="Week calendar">
+      <div class="wv-head" id="wvHead"></div>
+      <div class="wv-allday" id="wvAllday">
+        <div class="wv-allday-lab">All-day</div>
+        <div class="wv-allday-cell"></div><div class="wv-allday-cell"></div>
+        <div class="wv-allday-cell"></div><div class="wv-allday-cell"></div>
+        <div class="wv-allday-cell"></div><div class="wv-allday-cell"></div>
+        <div class="wv-allday-cell"></div>
+        <div class="wv-allday-layer" id="wvAlldayLayer"></div>
+      </div>
+      <div class="wv-scroll" id="wvScroll">
+        <div class="wv-grid" id="wvGrid"></div>
+      </div>
+    </section>
+
+    <div class="skel" id="skel" aria-hidden="true" data-on="true"></div>
+
+    <div class="empty" id="empty" data-variant="filtered" hidden>
+      <div class="empty-mark" aria-hidden="true"></div>
+      <p class="empty-title" id="emptyTitle">No events match your filters</p>
+      <p class="empty-sub" id="emptySub"></p>
+      <button class="empty-act" type="button" id="emptyAct">Reset filters</button>
+    </div>
+  </main>
+
+  <!-- ============================= RAIL ============================= -->
+  <aside class="rail" id="rail" aria-label="Agenda and tasks">
+    <div class="rail-head">
+      <div class="rail-date" id="railDate"></div>
+      <div class="rail-sub" id="railSub"></div>
+    </div>
+    <div class="rail-scroll" id="railScroll"></div>
+  </aside>
+</div>
+
+<!-- ======================= CATEGORY FILTER POPOVER ======================= -->
+<div class="fpop" id="filterPop" role="dialog" aria-labelledby="fpTitle" aria-modal="false" hidden>
+  <div class="fp" id="filterPanel">
+    <div class="fp-head">
+      <h2 class="fp-title" id="fpTitle">CATEGORIES</h2>
+      <span class="fp-badge" id="fpBadge" hidden aria-live="polite"></span>
+      <button class="fp-reset" id="fpReset" type="button" disabled>Reset</button>
+    </div>
+    <div class="fp-scroll">
+      <ul class="fp-list" role="list" id="fpList"></ul>
+    </div>
+  </div>
+</div>
+
+<div class="pop" id="pop" role="dialog" aria-labelledby="popTitle" aria-modal="false" hidden>
+  <div class="pop-arrow" aria-hidden="true"></div>
+  <header class="pop-head">
+    <span class="pop-dot" aria-hidden="true"></span>
+    <svg class="pop-icon" aria-hidden="true"><use href="#i-meeting" id="popUse"/></svg>
+    <h3 class="pop-title" id="popTitle"></h3>
+    <button class="pop-x" type="button" id="popClose" aria-label="Close">
+      <svg class="ico ico-14"><use href="#i-close"/></svg></button>
+  </header>
+  <dl class="pop-meta">
+    <div id="popWhenRow"><dt>When</dt><dd id="popWhen"></dd></div>
+    <div id="popCatRow"><dt>Category</dt><dd id="popCat"></dd></div>
+    <div id="popHolidayRow" hidden><dt>Holiday</dt><dd id="popHoliday"></dd></div>
+    <div id="popWhereRow" hidden><dt>Where</dt><dd id="popWhere"></dd></div>
+  </dl>
+  <ul class="pop-list" id="popList" hidden></ul>
+  <p class="pop-note" id="popNote" hidden></p>
+</div>
+
+<div class="sr" id="live" role="status" aria-live="polite"></div>
+
+<script>
+/* =============================================================================
+ * CHRONO — single-file calendar.
+ *
+ * ARCHITECTURE (top → bottom, each block depends only on blocks above it)
+ *   Util     pure date / string helpers
+ *   Theme    light | dark | system
+ *   Data     category registry, holiday tables, seeded sample generator
+ *   Store    the ONE date→event index every view reads from
+ *   Filter   property-based visibility predicate + query
+ *   Layout   pure geometry: week-row slotting, week-view interval columns
+ *   Bands    month-parity → background ramp (c1)
+ *   MonthView   virtualized week-row scroller (the coordinate system)
+ *   WeekView    hour grid + concurrency columns
+ *   Filters  panel wiring (attribute-only render path, c6)
+ *   Rail     agenda + tasks
+ *   Popover  event / day / holiday detail (c5 lives here)
+ *   QuickAdd natural-language parser + live preview
+ *   Keys     keyboard model
+ *   App      boot, view switching (c7), anchor bookkeeping
+ *   Debug    opt-in assertions over the c1 / c6 / c8 invariants (#debug)
+ *
+ * COORDINATE SYSTEM
+ *   The month grid is one continuous strip of fixed-height week rows.
+ *     rowIndex   = whole weeks since EPOCH (a Monday)
+ *     scrollTop  = rowIndex * ROW_H            (exact, reversible)
+ *     weekStart  = EPOCH + rowIndex*7 days
+ *   The canvas has a static height (TOTAL_ROWS * ROW_H) and every row is
+ *   absolutely positioned via transform. Rows are therefore recycled without
+ *   ever touching document flow, so scrollTop cannot drift when the visible
+ *   window changes. Month boundaries are painted, never inserted.
+ * ============================================================================= */
+(function () {
+'use strict';
+
+/* =============================== 0. UTIL ================================== */
+var DAY_MS = 86400000;
+var WDAY_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+var MON_EN  = ['January','February','March','April','May','June',
+               'July','August','September','October','November','December'];
+var MON_ABBR= ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+var WDAY_FULL=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+
+/* =========================== 0b. STRING TABLE =============================
+ * Every user-facing string in the product lives here. The display language is
+ * English, end to end: weekday headers, month titles, section headers, empty
+ * states, announcements, aria labels and the sample data. Nothing is doubled.
+ * ========================================================================= */
+var T = {
+  allDay: 'All-day',
+  only: 'Only',
+  onlyAria: function (n) { return 'Show only ' + n; },
+  allCats: 'All categories',
+  catsFiltered: function (n) { return 'Categories · ' + n + ' hidden'; },
+  /* the words the one topbar filter control wears at rest */
+  allChip: 'All',
+  soloChip: function (n) { return n + ' only'; },
+  filterBtn: function (state) { return 'Filter categories · ' + state + ' (F)'; },
+  densityItem: function (m) {
+    return m === 'compact' ? 'Comfortable density' : 'Compact density';
+  },
+  themeItem: function (dark) { return dark ? 'Light theme' : 'Dark theme'; },
+  density: function (m) {
+    return m === 'compact' ? 'Density: compact — switch to comfortable'
+                           : 'Density: comfortable — switch to compact';
+  },
+  chipAria: function (title, when) { return title + ' · ' + when; },
+  moreAria: function (n) { return n + ' more events'; },
+  more: function (n) { return '+' + n + ' more'; },
+  cellAria: function (d, hol, n) {
+    return Util.dateFull(d) + (hol ? ', holiday: ' + hol : '') + ', ' + n +
+           (n === 1 ? ' event' : ' events');
+  },
+  sect: { allday: 'ALL-DAY', schedule: 'SCHEDULE', tasks: 'TASKS', next: 'NEXT 7 DAYS' },
+  emptySchedule: 'Nothing scheduled.',
+  emptyTasks: 'No tasks due.',
+  emptyDay: 'Nothing on this day.',
+  taskDone: function (t) { return 'Mark "' + t + '" complete'; },
+  noteRecurring: 'Repeats', noteVideo: 'Video call',
+  noteTask: 'Task', noteTaskDone: 'Completed task',
+  spanDays: function (n) { return n + '-day event'; },
+  untitled: 'New event',
+  quickAddNote: 'Added with quick add',
+  qaReady: 'Press Enter to add',
+  qaNeedMore: 'Add a date or a time',
+  hiddenBadge: function (n) { return n + ' hidden'; },
+  emptyFilteredTitle: 'No events match your filters',
+  emptyFilteredSub: function (n) {
+    return n + (n === 1 ? ' event is' : ' events are') + ' hidden in this range.';
+  },
+  emptyFreeTitle: 'Nothing scheduled',
+  emptyFreeSub: 'This range is open.',
+  today: 'Today',
+  say: {
+    theme: function (m) { return 'Theme: ' + m; },
+    show: function (n) { return 'Showing ' + n; },
+    hide: function (n) { return 'Hiding ' + n; },
+    solo: function (n) { return 'Showing ' + n + ' only'; },
+    cleared: 'All categories shown',
+    density: function (m) { return m === 'compact' ? 'Compact density' : 'Comfortable density'; },
+    today: 'Jumped to today',
+    view: function (v, d) { return v + ' view · ' + Util.dateLongEn(d); },
+    added: function (t, d) { return t + ' added · ' + Util.dateLongEn(d); }
+  }
+};
+
+var Util = {
+  startOfDay: function (d) { var x = new Date(d.getTime()); x.setHours(0, 0, 0, 0); return x; },
+  addDays: function (d, n) { var x = new Date(d.getTime()); x.setDate(x.getDate() + n); return x; },
+  addMonths: function (d, n) {
+    var x = new Date(d.getTime()); var day = x.getDate();
+    x.setDate(1); x.setMonth(x.getMonth() + n);
+    x.setDate(Math.min(day, Util.daysInMonth(x.getFullYear(), x.getMonth())));
+    return x;
+  },
+  daysInMonth: function (y, m) { return new Date(y, m + 1, 0).getDate(); },
+  /* week starts Monday — matches the "Mon Tue Wed" header */
+  startOfWeek: function (d) {
+    var x = Util.startOfDay(d);
+    var w = (x.getDay() + 6) % 7;
+    x.setDate(x.getDate() - w);
+    return x;
+  },
+  /* DST-safe: the error term is at most 1h over a 7-day span, so rounding is exact */
+  diffDays: function (a, b) {
+    return Math.round((Util.startOfDay(b).getTime() - Util.startOfDay(a).getTime()) / DAY_MS);
+  },
+  sameDay: function (a, b) {
+    return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()
+        && a.getDate() === b.getDate();
+  },
+  pad2: function (n) { return n < 10 ? '0' + n : '' + n; },
+  key: function (d) { return d.getFullYear() + '-' + Util.pad2(d.getMonth() + 1) + '-' + Util.pad2(d.getDate()); },
+  monthIndex: function (d) { return d.getFullYear() * 12 + d.getMonth(); },
+  time: function (d) { return d.getHours() + ':' + Util.pad2(d.getMinutes()); },
+  minutes: function (d) { return d.getHours() * 60 + d.getMinutes(); },
+  range: function (ev) {
+    if (ev.allDay) return T.allDay;
+    return Util.time(ev.start) + '–' + Util.time(ev.end);
+  },
+  /* one date vocabulary, one language — see T below */
+  dateLongEn: function (d) {
+    return WDAY_EN[(d.getDay() + 6) % 7] + ', ' + MON_ABBR[d.getMonth()] + ' ' + d.getDate();
+  },
+  dateFull: function (d) {
+    return WDAY_FULL[(d.getDay() + 6) % 7] + ', ' + MON_EN[d.getMonth()] + ' ' +
+           d.getDate() + ', ' + d.getFullYear();
+  },
+  esc: function (s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;'
+           : c === '"' ? '&quot;' : '&#39;';
+    });
+  },
+  clamp: function (v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; },
+  $: function (id) { return document.getElementById(id); }
+};
+
+/* =============================== 1. THEME ================================= */
+var Theme = {
+  mode: 'system',
+  init: function () {
+    var stored = null;
+    try { stored = localStorage.getItem('chrono.theme'); } catch (e) { stored = null; }
+    Theme.apply(stored || 'system');
+    Util.$('btnTheme').addEventListener('click', function () {
+      Theme.apply(Theme.effective() === 'dark' ? 'light' : 'dark');
+      App.announce(T.say.theme(Theme.effective() === 'dark' ? 'dark' : 'light'));
+    });
+  },
+  effective: function () {
+    if (Theme.mode === 'system') {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    return Theme.mode;
+  },
+  apply: function (mode) {
+    Theme.mode = mode;
+    if (mode === 'system') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', mode);
+    try { localStorage.setItem('chrono.theme', mode); } catch (e) {}
+    var dark = Theme.effective() === 'dark';
+    Util.$('themeUse').setAttribute('href', dark ? '#i-sun' : '#i-moon');
+    Util.$('themeLabel').textContent = T.themeItem(dark);
+    Util.$('btnTheme').setAttribute('aria-pressed', dark ? 'true' : 'false');
+    Theme.repaint();
+  },
+
+  /* A theme flip moves every token under the category bindings at once. Rather
+     than trust that each engine re-resolves a three-deep var() chain on nodes
+     that are already painted — Chromium does not always, and a stale chip then
+     carries the other theme's hue — the views are repainted from the store.
+     This runs on a deliberate, once-in-a-session interaction; it is not on the
+     filter path, whose no-node-churn contract (c6) is untouched by it. */
+  repaint: function () {
+    if (!App.booted) return;
+    if (App.state.view === 'month') MonthView.render(true);
+    else WeekView.render();
+    Rail.render();
+  }
+};
+
+/* ================================ 2. DATA ================================= */
+var CATS = [
+  { id: 'meeting',  name: 'Meetings',  icon: '#i-meeting'  },
+  { id: 'focus',    name: 'Focus',     icon: '#i-focus'    },
+  { id: 'deadline', name: 'Deadlines', icon: '#i-deadline' },
+  { id: 'travel',   name: 'Travel',    icon: '#i-travel'   },
+  { id: 'health',   name: 'Health',    icon: '#i-health'   },
+  { id: 'personal', name: 'Personal',  icon: '#i-personal' },
+  { id: 'social',   name: 'Social',    icon: '#i-social'   },
+  { id: 'task',     name: 'Tasks',     icon: '#i-task'     },
+  { id: 'holiday',  name: 'Holidays',  icon: '#i-holiday'  }
+];
+var CAT_BY_ID = {};
+CATS.forEach(function (c) { CAT_BY_ID[c.id] = c; });
+
+var FIXED_HOLIDAYS = [
+  [1, 1, "New Year's Day"], [3, 1, 'Independence Movement Day'],
+  [5, 5, "Children's Day"], [6, 6, 'Memorial Day'], [8, 15, 'Liberation Day'],
+  [10, 3, 'National Foundation Day'], [10, 9, 'Hangul Day'], [12, 25, 'Christmas Day']
+];
+/* Lunar-derived Korean holidays; a small explicit table beats a lunar engine here. */
+var LUNAR_HOLIDAYS = {
+  2024: [['02-09','Lunar New Year holiday'],['02-10','Lunar New Year'],['02-11','Lunar New Year holiday'],['05-15',"Buddha's Birthday"],
+         ['09-16','Chuseok holiday'],['09-17','Chuseok'],['09-18','Chuseok holiday']],
+  2025: [['01-28','Lunar New Year holiday'],['01-29','Lunar New Year'],['01-30','Lunar New Year holiday'],['05-05',"Buddha's Birthday"],
+         ['10-05','Chuseok holiday'],['10-06','Chuseok'],['10-07','Chuseok holiday']],
+  2026: [['02-16','Lunar New Year holiday'],['02-17','Lunar New Year'],['02-18','Lunar New Year holiday'],['05-24',"Buddha's Birthday"],
+         ['09-24','Chuseok holiday'],['09-25','Chuseok'],['09-26','Chuseok holiday']],
+  2027: [['02-06','Lunar New Year holiday'],['02-07','Lunar New Year'],['02-08','Lunar New Year holiday'],['05-13',"Buddha's Birthday"],
+         ['09-14','Chuseok holiday'],['09-15','Chuseok'],['09-16','Chuseok holiday']],
+  2028: [['01-26','Lunar New Year holiday'],['01-27','Lunar New Year'],['01-28','Lunar New Year holiday'],['05-02',"Buddha's Birthday"],
+         ['10-02','Chuseok holiday'],['10-03','Chuseok'],['10-04','Chuseok holiday']],
+  2029: [['02-13','Lunar New Year holiday'],['02-14','Lunar New Year'],['02-15','Lunar New Year holiday'],['05-20',"Buddha's Birthday"],
+         ['09-21','Chuseok holiday'],['09-22','Chuseok'],['09-23','Chuseok holiday']]
+};
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    var t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+var Data = {
+  /* ---- recurring-looking series, generated across the whole window ------- */
+  SERIES: [
+    { dow: [0, 2, 4], h: 9,  m: 30, dur: 20,  cat: 'meeting',  title: 'Standup',              video: true,  loc: 'Meet · daily' },
+    { dow: [1],       h: 15, m: 0,  dur: 30,  cat: 'meeting',  title: '1:1 · Jiwon',          video: true },
+    { dow: [0],       h: 10, m: 0,  dur: 90,  cat: 'meeting',  title: 'Sprint planning',      video: true,  every: 2, loc: 'Room 4B' },
+    { dow: [3],       h: 16, m: 0,  dur: 60,  cat: 'meeting',  title: 'Design critique',      every: 2, loc: 'Studio B' },
+    { dow: [2],       h: 8,  m: 0,  dur: 120, cat: 'focus',    title: 'Deep work · research' },
+    { dow: [4],       h: 17, m: 30, dur: 30,  cat: 'focus',    title: 'Weekly retro',         every: 2 },
+    { dow: [1, 3],    h: 19, m: 30, dur: 60,  cat: 'health',   title: 'Evening workout',      loc: 'Gym' },
+    { dow: [5],       h: 9,  m: 0,  dur: 90,  cat: 'personal', title: 'Groceries',            every: 2 },
+    { dow: [6],       h: 11, m: 0,  dur: 60,  cat: 'health',   title: 'Long run',             every: 2 }
+  ],
+  /* ---- one-off pool ------------------------------------------------------ */
+  ONEOFF: [
+    { cat: 'meeting',  title: 'Roadmap review',          dur: 60,  loc: 'Main room' },
+    { cat: 'meeting',  title: 'Vendor call · Figma',     dur: 45,  video: true },
+    { cat: 'meeting',  title: 'Interview · frontend',    dur: 60,  video: true },
+    { cat: 'meeting',  title: 'Sync with Marketing',     dur: 30,  video: true },
+    { cat: 'meeting',  title: 'Client kickoff',          dur: 90,  loc: 'Samseong' },
+    { cat: 'meeting',  title: 'All-hands',               dur: 60,  video: true },
+    { cat: 'focus',    title: 'Spec draft',              dur: 120 },
+    { cat: 'focus',    title: 'Refactor scroll engine',  dur: 180 },
+    { cat: 'focus',    title: 'Data integrity pass',     dur: 90 },
+    { cat: 'focus',    title: 'Reading · type systems',  dur: 60 },
+    { cat: 'deadline', title: 'Quarterly report due',    dur: 0, allDay: true },
+    { cat: 'deadline', title: 'Invoice due',             dur: 0, allDay: true },
+    { cat: 'deadline', title: 'Design QA cutoff',        dur: 0, allDay: true },
+    { cat: 'deadline', title: 'App Store submission',    dur: 30 },
+    { cat: 'travel',   title: 'Drive to Pangyo office',  dur: 60 },
+    { cat: 'travel',   title: 'Flight ICN → HND',        dur: 150, loc: 'Incheon T2' },
+    { cat: 'travel',   title: 'Airport pickup',          dur: 45 },
+    { cat: 'health',   title: 'Dental checkup',          dur: 45,  loc: 'Yonsei Dental' },
+    { cat: 'health',   title: 'Physio session',          dur: 50 },
+    { cat: 'health',   title: 'Annual health screening', dur: 120, loc: 'Seoul Medical' },
+    { cat: 'personal', title: 'Pick up dry cleaning',    dur: 30 },
+    { cat: 'personal', title: 'Guitar lesson',           dur: 60 },
+    { cat: 'personal', title: 'Bank errand',             dur: 45 },
+    { cat: 'personal', title: 'Moving quote',            dur: 60 },
+    { cat: 'social',   title: 'Team dinner',             dur: 150, loc: 'Euljiro' },
+    { cat: 'social',   title: 'Coffee with Sam',         dur: 45,  loc: 'Fritz' },
+    { cat: 'social',   title: "Minjun's birthday",       dur: 0, allDay: true },
+    { cat: 'social',   title: 'Book club',               dur: 90 },
+    { cat: 'social',   title: 'Neighbourhood run club',  dur: 60 }
+  ],
+  SPANS: [
+    { off: 3,   len: 3, cat: 'travel',   title: 'Jeju workshop',         loc: 'Aewol, Jeju' },
+    { off: -9,  len: 4, cat: 'travel',   title: 'Berlin design summit',  loc: 'Berlin' },
+    { off: 24,  len: 5, cat: 'personal', title: 'Summer holiday',        loc: 'Gangneung' },
+    { off: 12,  len: 3, cat: 'deadline', title: 'Q3 audit week' },
+    { off: -25, len: 2, cat: 'travel',   title: 'Busan trip',            loc: 'Centum, Busan' },
+    { off: 40,  len: 4, cat: 'travel',   title: 'Offsite · Sokcho' },
+    { off: -40, len: 2, cat: 'focus',    title: 'Hack week' }
+  ],
+  TASKS: [
+    { off: -3, title: 'File expense report' },
+    { off: -1, title: 'Review PR #482' },
+    { off: 0,  title: 'Write up sprint retro' },
+    { off: 0,  title: 'Reply to Kim from ops' },
+    { off: 1,  title: 'Document design tokens' },
+    { off: 2,  title: 'Book dentist follow-up' },
+    { off: 3,  title: 'Draft quarterly KPIs' },
+    { off: 5,  title: 'Renew domain' },
+    { off: 6,  title: 'Update onboarding deck' },
+    { off: 8,  title: 'Prep talk slides' },
+    { off: 11, title: 'Scan insurance forms' },
+    { off: 14, title: 'Order new keyboard' },
+    { off: 17, title: 'Half-year plan' },
+    { off: 21, title: 'Cancel unused SaaS' }
+  ],
+
+  build: function (today) {
+    var rnd = mulberry32(today.getFullYear() * 10000 + today.getMonth() * 100 + today.getDate());
+    var events = [];
+    var uid = 0;
+    var from = Util.addDays(today, -62);
+    var to   = Util.addDays(today, 78);
+
+    function mk(o) { o.id = 'e' + (++uid); events.push(o); return o; }
+    function at(day, h, m) { var d = Util.startOfDay(day); d.setHours(h, m, 0, 0); return d; }
+
+    /* --- recurring series ------------------------------------------------ */
+    Data.SERIES.forEach(function (s, si) {
+      var cur = Util.startOfWeek(from);
+      var wk = 0;
+      while (cur < to) {
+        if (!s.every || wk % s.every === 0) {
+          s.dow.forEach(function (dw) {
+            var day = Util.addDays(cur, dw);
+            if (day < from || day > to) return;
+            var st = at(day, s.h, s.m);
+            mk({
+              title: s.title, cat: s.cat, start: st,
+              end: new Date(st.getTime() + s.dur * 60000),
+              allDay: false, span: false, rec: true, video: !!s.video,
+              loc: s.loc || '', note: '', series: 'S' + si
+            });
+          });
+        }
+        cur = Util.addDays(cur, 7); wk++;
+      }
+    });
+
+    /* --- multi-day spans -------------------------------------------------- */
+    Data.SPANS.forEach(function (s) {
+      var st = Util.startOfDay(Util.addDays(today, s.off));
+      var en = Util.startOfDay(Util.addDays(st, s.len - 1));
+      en.setHours(23, 59, 0, 0);
+      mk({
+        title: s.title, cat: s.cat, start: st, end: en, allDay: true, span: true,
+        rec: false, video: false, loc: s.loc || '', note: T.spanDays(s.len)
+      });
+    });
+
+    /* --- one-off events, ~2 per weekday across the window ----------------- */
+    for (var off = -62; off <= 78; off++) {
+      var day = Util.addDays(today, off);
+      var dw = (day.getDay() + 6) % 7;
+      var weekend = dw >= 5;
+      /* Density is the design. With a 3-slot cap the grid must average well
+         under three items a day or every cell degenerates into "+N more":
+         ~0.66 discretionary events per weekday on top of the ~1.3/day
+         recurring spine, and one deliberately dense day below as the single
+         overflow demonstration. */
+      var r = rnd();
+      var n = weekend ? (r < 0.20 ? 1 : 0) : (r < 0.08 ? 2 : (r < 0.58 ? 1 : 0));
+      for (var i = 0; i < n; i++) {
+        var tpl = Data.ONEOFF[Math.floor(rnd() * Data.ONEOFF.length)];
+        if (tpl.allDay) {
+          var s0 = Util.startOfDay(day), e0 = Util.startOfDay(day);
+          e0.setHours(23, 59, 0, 0);
+          mk({ title: tpl.title, cat: tpl.cat, start: s0, end: e0, allDay: true, span: true,
+               rec: false, video: false, loc: tpl.loc || '', note: '' });
+        } else {
+          var hour = 9 + Math.floor(rnd() * 10);
+          var min = rnd() < 0.5 ? 0 : 30;
+          var st2 = at(day, hour, min);
+          mk({ title: tpl.title, cat: tpl.cat, start: st2,
+               end: new Date(st2.getTime() + tpl.dur * 60000),
+               allDay: false, span: false, rec: false, video: !!tpl.video,
+               loc: tpl.loc || '', note: '' });
+        }
+      }
+    }
+
+    /* --- deliberate overlap clusters (week-view column layout proof) ------- */
+    [2, 9, -4].forEach(function (off) {
+      var day = Util.addDays(today, off);
+      var cluster = [
+        ['Design review',    14, 0,  60, 'meeting', 'Studio B'],
+        ['Platform sync',    14, 30, 60, 'meeting', 'Room 4B'],
+        ['Investor update',  14, 45, 30, 'meeting', ''],
+        ['Incident response',15, 0,  45, 'deadline', '']
+      ];
+      cluster.forEach(function (c) {
+        var st = at(day, c[1], c[2]);
+        mk({ title: c[0], cat: c[4], start: st, end: new Date(st.getTime() + c[3] * 60000),
+             allDay: false, span: false, rec: false, video: c[5] === '', loc: c[5], note: '' });
+      });
+    });
+
+    /* --- one deliberately dense day (overflow "+N more" proof) ------------- */
+    var dense = Util.addDays(today, 4);
+    [['Morning briefing', 8, 30, 30, 'meeting'], ['Spec writing', 10, 0, 90, 'focus'],
+     ['Lunch · team', 12, 0, 60, 'social'], ['Vendor meeting', 13, 30, 45, 'meeting'],
+     ['Report deadline', 16, 0, 30, 'deadline'], ['PT session', 18, 0, 50, 'health'],
+     ['Dinner plans', 19, 30, 120, 'social']].forEach(function (c) {
+      var st = at(dense, c[1], c[2]);
+      mk({ title: c[0], cat: c[4], start: st, end: new Date(st.getTime() + c[3] * 60000),
+           allDay: false, span: false, rec: false, video: false, loc: '', note: '' });
+    });
+
+    /* --- tasks (unified calendar + tasks) --------------------------------- */
+    Data.TASKS.forEach(function (t, i) {
+      var day = Util.addDays(today, t.off);
+      var st = Util.startOfDay(day); st.setHours(9, 0, 0, 0);
+      mk({ title: t.title, cat: 'task', start: st, end: new Date(st.getTime() + 1800000),
+           allDay: false, span: false, task: true, done: t.off < 0 && i % 2 === 0,
+           rec: false, video: false, loc: '', note: '' });
+    });
+
+    /* --- holidays --------------------------------------------------------- */
+    var holidays = {};
+    for (var y = from.getFullYear() - 1; y <= to.getFullYear() + 1; y++) {
+      FIXED_HOLIDAYS.forEach(function (h) {
+        holidays[y + '-' + Util.pad2(h[0]) + '-' + Util.pad2(h[1])] = h[2];
+      });
+      var lun = LUNAR_HOLIDAYS[y];
+      if (lun) lun.forEach(function (h) { holidays[y + '-' + h[0]] = h[1]; });
+    }
+    return { events: events, holidays: holidays };
+  }
+};
+
+/* =============================== 3. STORE ================================= */
+/* The single date→event index. Every view reads from here; nothing else holds
+   event state. Timed/task items are bucketed per day for O(1) row layout;
+   spanning items stay in one array because a week row must intersect-test them. */
+var Store = {
+  all: [], byId: {}, byDay: {}, spans: [], holidays: {},
+
+  load: function (today) {
+    var built = Data.build(today);
+    Store.holidays = built.holidays;
+    Store.all = [];
+    Store.byId = {};
+    Store.byDay = {};
+    Store.spans = [];
+    built.events.forEach(Store.add);
+    Store.sortAll();
+    return Store;
+  },
+
+  add: function (ev) {
+    ev._s = (ev.title + ' ' + (ev.loc || '')).toLowerCase();
+    Store.all.push(ev);
+    Store.byId[ev.id] = ev;
+    if (ev.span) {
+      Store.spans.push(ev);
+    } else {
+      var k = Util.key(ev.start);
+      (Store.byDay[k] || (Store.byDay[k] = [])).push(ev);
+    }
+    return ev;
+  },
+
+  sortAll: function () {
+    Object.keys(Store.byDay).forEach(function (k) { Store.byDay[k].sort(Store.cmpDay); });
+    Store.spans.sort(Store.cmpSpan);
+  },
+  cmpDay: function (a, b) {
+    if (!!a.task !== !!b.task) return a.task ? -1 : 1;      /* tasks lead the day */
+    if (a.start - b.start) return a.start - b.start;
+    if (b.end - b.start !== a.end - a.start) return (b.end - b.start) - (a.end - a.start);
+    return a.id < b.id ? -1 : 1;
+  },
+  cmpSpan: function (a, b) {
+    if (a.start - b.start) return a.start - b.start;
+    if (b.end - b.start !== a.end - a.start) return (b.end - b.start) - (a.end - a.start);
+    return a.id < b.id ? -1 : 1;
+  },
+
+  day: function (d) { return Store.byDay[Util.key(d)] || []; },
+  holiday: function (d) { return Store.holidays[Util.key(d)] || null; },
+
+  /* spans intersecting [a, b] inclusive */
+  spansIn: function (a, b) {
+    var out = [], i, e;
+    for (i = 0; i < Store.spans.length; i++) {
+      e = Store.spans[i];
+      if (e.end >= a && e.start <= b) out.push(e);
+    }
+    return out;
+  },
+
+  countsInRange: function (a, b) {
+    var acc = {}, i, e, k;
+    CATS.forEach(function (c) { acc[c.id] = 0; });
+    for (i = 0; i < Store.all.length; i++) {
+      e = Store.all[i];
+      if (e.end >= a && e.start <= b) acc[e.cat]++;
+    }
+    acc.holiday = 0;
+    for (k in Store.holidays) {
+      if (!Object.prototype.hasOwnProperty.call(Store.holidays, k)) continue;
+      var parts = k.split('-');
+      var d = new Date(+parts[0], +parts[1] - 1, +parts[2]);
+      if (d >= Util.startOfDay(a) && d <= b) acc.holiday++;
+    }
+    return acc;
+  }
+};
+
+/* =============================== 4. FILTER ================================ */
+/* Visibility is a pure predicate over a PROPERTY (category) plus a text query.
+   No event ever carries its own colour or its own visibility flag. */
+var Filter = {
+  off: {},          /* set of hidden category ids */
+  q: '',
+  /* category gate — decides whether an item enters the PACKED layout. It never
+     decides whether a node exists: hidden chips stay in the DOM (c6). */
+  visible: function (ev) { return !Filter.off[ev.cat]; },
+  /* both gates — used for counts and empty-state maths */
+  passes: function (ev) {
+    if (Filter.off[ev.cat]) return false;
+    if (Filter.q && ev._s.indexOf(Filter.q) < 0) return false;
+    return true;
+  },
+  matchesQuery: function (ev) { return !Filter.q || ev._s.indexOf(Filter.q) >= 0; },
+  active: function () { return Object.keys(Filter.off).length > 0; },
+  keys: function () { return Object.keys(Filter.off); }
+};
+/* =============================== 5. LAYOUT ================================ */
+/* Pure geometry. No DOM, no state — same input always yields the same slots,
+   which is what makes recycled rows repaint identically. */
+var Layout = {
+  /* ---- month week row ---------------------------------------------------
+     `all` runs the same packing with the category gate open. paintRow uses it
+     to mint every node once; packRow re-runs it closed to assign slots. ---- */
+  week: function (weekStart, cap, all) {
+    var i, d, s;
+    var weekEnd = Util.startOfDay(Util.addDays(weekStart, 6));
+    weekEnd.setHours(23, 59, 59, 999);
+
+    /* 1. spanning items first — they must align across the whole row */
+    var raw = Store.spansIn(weekStart, weekEnd);
+    var spans = [];
+    for (i = 0; i < raw.length; i++) {
+      if (!all && !Filter.visible(raw[i])) continue;
+      var c0 = Util.clamp(Util.diffDays(weekStart, raw[i].start), 0, 6);
+      var c1 = Util.clamp(Util.diffDays(weekStart, raw[i].end), 0, 6);
+      spans.push({
+        ev: raw[i], c0: c0, c1: c1, slot: 0, hidden: false,
+        contL: raw[i].start < weekStart,
+        contR: raw[i].end > weekEnd
+      });
+    }
+    spans.sort(function (a, b) {
+      if (a.c0 !== b.c0) return a.c0 - b.c0;
+      if ((b.c1 - b.c0) !== (a.c1 - a.c0)) return (b.c1 - b.c0) - (a.c1 - a.c0);
+      return a.ev.id < b.ev.id ? -1 : 1;
+    });
+
+    /* 2. greedy lane assignment (interval graph on columns) */
+    var lanes = [];
+    for (i = 0; i < spans.length; i++) {
+      s = spans[i];
+      var lane = 0;
+      for (;;) {
+        if (!lanes[lane]) { lanes[lane] = []; }
+        var clash = false;
+        for (var j = 0; j < lanes[lane].length; j++) {
+          var o = lanes[lane][j];
+          if (s.c0 <= o.c1 && o.c0 <= s.c1) { clash = true; break; }
+        }
+        if (!clash) { lanes[lane].push(s); s.slot = lane; break; }
+        lane++;
+      }
+    }
+
+    /* 3. per-day occupancy, then fill timed chips into the lowest free slots */
+    var days = [];
+    var occ = [];
+    for (d = 0; d < 7; d++) { occ[d] = {}; }
+    for (i = 0; i < spans.length; i++) {
+      for (d = spans[i].c0; d <= spans[i].c1; d++) occ[d][spans[i].slot] = spans[i];
+    }
+    for (d = 0; d < 7; d++) {
+      var date = Util.addDays(weekStart, d);
+      var list = Store.day(date);
+      var chips = [];
+      var slot = 0;
+      for (i = 0; i < list.length; i++) {
+        if (!all && !Filter.visible(list[i])) continue;
+        while (occ[d][slot]) slot++;
+        var item = { ev: list[i], slot: slot, hidden: false, day: d };
+        occ[d][slot] = item;
+        chips.push(item);
+        slot++;
+      }
+      days.push({ date: date, chips: chips, more: 0 });
+    }
+
+    /* 4. overflow: last usable slot becomes "+N more" wherever anything spills.
+          Iterate because hiding a span can push a new day into overflow. */
+    var last = cap - 1;
+    var guard = 0, changed = true;
+    function coversDay(it, dd) {
+      return it.c0 !== undefined ? (dd >= it.c0 && dd <= it.c1) : it.day === dd;
+    }
+    var placed = [];
+    for (d = 0; d < 7; d++) {
+      placed[d] = [];
+      for (i = 0; i < spans.length; i++) if (coversDay(spans[i], d)) placed[d].push(spans[i]);
+      placed[d] = placed[d].concat(days[d].chips);
+      placed[d].sort(function (a, b) { return a.slot - b.slot; });
+    }
+    while (changed && guard++ < 8) {
+      changed = false;
+      for (d = 0; d < 7; d++) {
+        var hiddenCount = 0, atLast = null;
+        for (i = 0; i < placed[d].length; i++) {
+          var it = placed[d][i];
+          if (it.hidden) { hiddenCount++; continue; }
+          if (it.slot > last) { it.hidden = true; hiddenCount++; changed = true; continue; }
+          if (it.slot === last) atLast = it;
+        }
+        if (hiddenCount > 0 && atLast) { atLast.hidden = true; changed = true; }
+      }
+    }
+    for (d = 0; d < 7; d++) {
+      var more = 0;
+      for (i = 0; i < placed[d].length; i++) if (placed[d][i].hidden) more++;
+      days[d].more = more;
+      days[d].total = placed[d].length;
+    }
+    return { spans: spans, days: days };
+  },
+
+  /* ---- week view: interval-graph column packing -------------------------- */
+  columns: function (evs) {
+    var out = [];
+    var sorted = evs.slice().sort(function (a, b) {
+      if (a.start - b.start) return a.start - b.start;
+      return (b.end - b.start) - (a.end - a.start);
+    });
+    var cluster = [], clusterEnd = -Infinity;
+
+    /* Pack one overlap cluster: first column whose last event has already
+       ended wins; a new column opens only when every existing one is busy.
+       Column count of the cluster == its maximum concurrency. */
+    function flush() {
+      if (!cluster.length) return;
+      var cols = [];                       /* cols[k] = end time in column k */
+      var assign = [];
+      var q, k;
+      for (q = 0; q < cluster.length; q++) {
+        var e = cluster[q];
+        for (k = 0; k < cols.length; k++) {
+          if (cols[k] <= e.start.getTime()) break;
+        }
+        cols[k] = e.end.getTime();
+        assign[q] = k;
+      }
+      /* An event widens to the right until it meets an event in a later
+         column that overlaps it — the behaviour real calendars have, and the
+         reason a lone 14:00 event never renders as a sliver. */
+      for (q = 0; q < cluster.length; q++) {
+        var me = cluster[q], span = 1, k2, z;
+        for (k2 = assign[q] + 1; k2 < cols.length; k2++) {
+          var blocked = false;
+          for (z = 0; z < cluster.length; z++) {
+            if (assign[z] !== k2) continue;
+            if (cluster[z].start < me.end && me.start < cluster[z].end) { blocked = true; break; }
+          }
+          if (blocked) break;
+          span++;
+        }
+        /* covered = something in a LATER column (which paints on top of me)
+           actually overlaps me in time. A cluster is transitive, so plenty of
+           its members share a cluster without ever sharing a minute; those
+           keep a full-width, titled chip even when the cluster cascades. */
+        var covered = false;
+        for (z = 0; z < cluster.length; z++) {
+          if (assign[z] <= assign[q]) continue;
+          if (cluster[z].start < me.end && me.start < cluster[z].end) { covered = true; break; }
+        }
+        out.push({ ev: me, col: assign[q], cols: cols.length, span: span, covered: covered });
+      }
+      cluster = []; clusterEnd = -Infinity;
+    }
+
+    for (var i = 0; i < sorted.length; i++) {
+      var ev = sorted[i];
+      if (ev.start.getTime() >= clusterEnd) flush();
+      cluster.push(ev);
+      clusterEnd = Math.max(clusterEnd, ev.end.getTime());
+    }
+    flush();
+    /* stable order for painting: earlier column first */
+    out.sort(function (a, b) { return a.col - b.col || a.ev.start - b.ev.start; });
+    return out;
+  },
+
+  /* ---- week view all-day strip: same lane packing as the month row ------- */
+  alldayLanes: function (weekStart, all) {
+    var weekEnd = Util.startOfDay(Util.addDays(weekStart, 6));
+    weekEnd.setHours(23, 59, 59, 999);
+    var raw = Store.spansIn(weekStart, weekEnd), out = [], lanes = [], i, j;
+    for (i = 0; i < raw.length; i++) {
+      if (!all && !Filter.visible(raw[i])) continue;
+      out.push({
+        ev: raw[i],
+        c0: Util.clamp(Util.diffDays(weekStart, raw[i].start), 0, 6),
+        c1: Util.clamp(Util.diffDays(weekStart, raw[i].end), 0, 6),
+        contL: raw[i].start < weekStart, contR: raw[i].end > weekEnd, slot: 0
+      });
+    }
+    out.sort(function (a, b) { return a.c0 - b.c0 || (b.c1 - b.c0) - (a.c1 - a.c0); });
+    for (i = 0; i < out.length; i++) {
+      var lane = 0;
+      for (;;) {
+        if (!lanes[lane]) lanes[lane] = [];
+        var clash = false;
+        for (j = 0; j < lanes[lane].length; j++) {
+          var o = lanes[lane][j];
+          if (out[i].c0 <= o.c1 && o.c0 <= out[i].c1) { clash = true; break; }
+        }
+        if (!clash) { lanes[lane].push(out[i]); out[i].slot = lane; break; }
+        lane++;
+      }
+    }
+    return out;
+  }
+};
+
+/* =============================== 6. BANDS ================================= */
+/* c1 — month identity is carried by an alternating background band. Each row
+   paints a ramp that ENTERS at mid(prev, own) and LEAVES at mid(own, next).
+   Because mid() is symmetric, the last pixel of row N and the first pixel of
+   row N+1 are the identical colour, so the 88px cross-fade straddling a
+   boundary is monotonic and step-free — no rule, no gap, no extra row, and the
+   scroll velocity is constant because the row height never changes. Measured
+   in light mode: own 1.0000, seam 0.9613, next 0.9234 — half the delta on each
+   side and a step of exactly 0 at the seam. Bands.selfTest() asserts that the
+   colour row N leaves on is the colour row N+1 enters on, for every row. */
+var Bands = {
+  monthOfRow: function (row) {
+    /* dominant month of a week = the month its Thursday falls in (ISO habit) */
+    return Util.monthIndex(Util.addDays(MonthView.EPOCH, row * 7 + 3));
+  },
+  bandVar: function (row) {
+    return (Bands.monthOfRow(row) % 2 === 0) ? 'var(--band-a)' : 'var(--band-b)';
+  },
+  /* the shared endpoint between two adjacent rows */
+  mid: function (a, b) {
+    return a === b ? a : 'color-mix(in srgb, ' + a + ' 50%, ' + b + ')';
+  },
+  applyTo: function (node, row) {
+    var own = Bands.bandVar(row);
+    var prev = Bands.bandVar(row - 1);
+    var next = Bands.bandVar(row + 1);
+    node.style.setProperty('--b-own', own);
+    node.style.setProperty('--b-in',  Bands.mid(prev, own));
+    node.style.setProperty('--b-out', Bands.mid(own, next));
+    /* the boundary is shade only: kill the horizontal hairline on the seam */
+    if (next !== own) node.classList.add('is-monthedge');
+    else node.classList.remove('is-monthedge');
+  },
+  outOf: function (row) { return Bands.mid(Bands.bandVar(row), Bands.bandVar(row + 1)); },
+  inOf:  function (row) { return Bands.mid(Bands.bandVar(row - 1), Bands.bandVar(row)); },
+  /* continuity proof: the colour row N leaves on IS the colour row N+1 enters
+     on, for every row including every month seam */
+  selfTest: function () {
+    for (var r = 1; r < 600; r++) if (Bands.outOf(r) !== Bands.inOf(r + 1)) return false;
+    return true;
+  }
+};
+
+/* ============================= 7. MONTH VIEW ============================== */
+var MonthView = {
+  EPOCH: Util.startOfWeek(new Date(1980, 0, 7)),
+  TOTAL: 5200,                       /* ≈100 years of week rows */
+  rowH: 132, chipTop: 26, chipPitch: 17, chipH: 15, bottomPad: 4, cap: 4,
+  LEAD: 1,                           /* rows of context above the anchor week */
+  live: {}, pool: [], pending: false, flashId: null,
+  titleMonth: null, titleNext: null, layerFront: 'A',
+
+  el: {},
+
+  init: function () {
+    MonthView.el.scroller = Util.$('scroller');
+    MonthView.el.canvas   = Util.$('canvas');
+    MonthView.el.wdayRow  = Util.$('wdayRow');
+    MonthView.el.canvas.setAttribute('role', 'rowgroup');
+    MonthView.buildWeekdayHeader();
+    MonthView.measure();
+    MonthView.el.scroller.addEventListener('scroll', MonthView.onScroll, { passive: true });
+  },
+
+  buildWeekdayHeader: function () {
+    var html = '';
+    for (var i = 0; i < 7; i++) {
+      html += '<div class="wday' + (i >= 5 ? ' is-weekend' : '') + '">' +
+              WDAY_EN[i] + '</div>';
+    }
+    MonthView.el.wdayRow.innerHTML = html;
+  },
+
+  measure: function () {
+    var cs = getComputedStyle(document.documentElement);
+    function px(name, dflt) {
+      var v = parseFloat(cs.getPropertyValue(name));
+      return isNaN(v) ? dflt : v;
+    }
+    MonthView.rowH      = px('--week-h', 132);
+    MonthView.chipTop   = px('--chip-strip-top', 26);
+    MonthView.chipPitch = px('--chip-pitch', 17);
+    MonthView.chipH     = px('--chip-h', 15);
+    MonthView.bottomPad = px('--chip-bottom-pad', 4);
+    var gap = MonthView.chipPitch - MonthView.chipH;
+    /* What fits is not what we draw. The ceiling is a density token, not a fit
+       calculation: the compact ramp draws at most four marks and the
+       comfortable one at most three text chips, so a cell always keeps a band
+       of empty space at the bottom no matter how busy the day is. */
+    MonthView.cap = Math.max(1, Math.min(px('--chip-cap', 4), Math.floor(
+      (MonthView.rowH - MonthView.chipTop - MonthView.bottomPad + gap) / MonthView.chipPitch)));
+    MonthView.el.canvas.style.height = (MonthView.TOTAL * MonthView.rowH) + 'px';
+    /* keep the weekday header columns aligned with the scrolled grid */
+    var sbw = MonthView.el.scroller.offsetWidth - MonthView.el.scroller.clientWidth;
+    MonthView.el.wdayRow.style.paddingRight = (sbw > 0 ? sbw : 0) + 'px';
+  },
+
+  /* ---- the coordinate system ------------------------------------------- */
+  rowOf: function (date) {
+    return Math.round(Util.diffDays(MonthView.EPOCH, Util.startOfWeek(date)) / 7);
+  },
+  weekStartOf: function (row) { return Util.addDays(MonthView.EPOCH, row * 7); },
+  /* ONE placement function (c7). The anchor week is parked LEAD rows below the
+     top edge so the previous week stays on screen for context. Boot, Today,
+     prev/next, quick-add and the week→month return leg all route through here,
+     which is why a month→week→month round trip lands on the identical
+     scrollTop instead of drifting by a row. */
+  scrollTopFor: function (date) {
+    return Util.clamp((MonthView.rowOf(date) - MonthView.LEAD) * MonthView.rowH, 0,
+      Math.max(0, MonthView.TOTAL * MonthView.rowH - MonthView.el.scroller.clientHeight));
+  },
+  topRow: function () {
+    return Util.clamp(Math.floor(
+      (MonthView.el.scroller.scrollTop + MonthView.rowH * 0.35) / MonthView.rowH),
+      0, MonthView.TOTAL - 1);
+  },
+  /* rows with any pixel on screen */
+  visibleRows: function () {
+    var sc = MonthView.el.scroller;
+    var first = Util.clamp(Math.floor(sc.scrollTop / MonthView.rowH), 0, MonthView.TOTAL - 1);
+    var last = Util.clamp(
+      Math.ceil((sc.scrollTop + (sc.clientHeight || 600)) / MonthView.rowH) - 1,
+      first, MonthView.TOTAL - 1);
+    return [first, last];
+  },
+  /* the row the reader is actually looking at — the inverse of scrollTopFor */
+  anchorRow: function () {
+    var rows = MonthView.visibleRows();
+    return Util.clamp(MonthView.topRow() + MonthView.LEAD, rows[0], rows[1]);
+  },
+
+  goTo: function (date, behavior) {
+    var top = MonthView.scrollTopFor(date);
+    if (behavior === 'smooth' && !App.reducedMotion()) {
+      MonthView.el.scroller.scrollTo({ top: top, behavior: 'smooth' });
+    } else {
+      MonthView.el.scroller.scrollTop = top;
+    }
+    MonthView.render(true);
+  },
+
+  onScroll: function () {
+    if (MonthView.pending) return;
+    MonthView.pending = true;
+    requestAnimationFrame(function () {
+      MonthView.pending = false;
+      MonthView.render(false);
+      MonthView.updateTitle();
+      App.syncAnchorFromScroll();
+    });
+  },
+
+  /* ---- virtualization: fixed canvas + transform-positioned recycled rows -- */
+  render: function (force) {
+    var sc = MonthView.el.scroller;
+    var st = sc.scrollTop, vh = sc.clientHeight || 600;
+    var over = 2;
+    var first = Math.max(0, Math.floor(st / MonthView.rowH) - over);
+    var last  = Math.min(MonthView.TOTAL - 1, Math.ceil((st + vh) / MonthView.rowH) + over);
+    var row, node;
+
+    if (force) {
+      for (row in MonthView.live) {
+        if (!Object.prototype.hasOwnProperty.call(MonthView.live, row)) continue;
+        MonthView.recycle(+row);
+      }
+    }
+    for (row in MonthView.live) {
+      if (!Object.prototype.hasOwnProperty.call(MonthView.live, row)) continue;
+      if (+row < first || +row > last) MonthView.recycle(+row);
+    }
+    for (row = first; row <= last; row++) {
+      if (MonthView.live[row]) continue;
+      node = MonthView.pool.pop();
+      if (!node) {
+        node = document.createElement('div');
+        node.className = 'wrow';
+        node.setAttribute('role', 'row');
+      }
+      MonthView.paintRow(node, row);
+      node.style.transform = 'translateY(' + (row * MonthView.rowH) + 'px)';
+      MonthView.live[row] = node;
+      MonthView.el.canvas.appendChild(node);
+    }
+    App.syncEmptyState();
+  },
+
+  recycle: function (row) {
+    var node = MonthView.live[row];
+    if (!node) return;
+    if (node.parentNode) node.parentNode.removeChild(node);
+    delete MonthView.live[row];
+    if (MonthView.pool.length < 40) MonthView.pool.push(node);
+  },
+
+  /* ---- the c6 contract ---------------------------------------------------
+     paintRow MINTS a row: it runs the packer with the category gate OPEN, so
+     every event in the week gets exactly one node, whether or not its category
+     is currently visible. It runs when a row scrolls into the recycler, when
+     the window resizes, and when an event is created — never on a filter or a
+     search keystroke.
+     packRow RE-PACKS a row: it re-runs the packer with the gate CLOSED and
+     writes --slot / data-over / is-nomatch on the nodes that already exist. No
+     innerHTML, no createElement, no removeChild. `MonthView.nodeCount()` is
+     identical before and after; the debug flag asserts it. ------------------ */
+  repackVisible: function () {
+    for (var row in MonthView.live) {
+      if (!Object.prototype.hasOwnProperty.call(MonthView.live, row)) continue;
+      MonthView.packRow(MonthView.live[row], +row);
+    }
+  },
+
+  nodeCount: function () {
+    var n = 0;
+    for (var row in MonthView.live) {
+      if (!Object.prototype.hasOwnProperty.call(MonthView.live, row)) continue;
+      n += MonthView.live[row].getElementsByTagName('*').length;
+    }
+    return n;
+  },
+
+  paintRow: function (node, row) {
+    var ws = MonthView.weekStartOf(row);
+    var lay = Layout.week(ws, 999, true);       /* gate OPEN: mint everything */
+    var today = App.today;
+    var focusKey = Util.key(App.state.focusDate);
+    var html = '';
+    var d, i;
+
+    for (d = 0; d < 7; d++) {
+      var date = lay.days[d].date;
+      var key = Util.key(date);
+      var isToday = Util.sameDay(date, today);
+      var past = date < today && !isToday;
+      var hol = Store.holiday(date);
+      var cls = 'day';
+      if (hol) cls += ' is-holiday';
+      if (isToday) cls += ' is-today';
+      if (past) cls += ' is-past';
+      if (key === focusKey) cls += ' is-sel';
+
+      html += '<div class="' + cls + '" id="d-' + key + '" data-d="' + key +
+              '" role="gridcell" aria-label="' +
+              Util.esc(T.cellAria(date, hol, lay.days[d].total)) + '">' +
+              '<button class="daynum" data-act="day" data-d="' + key + '" tabindex="-1">' +
+              date.getDate() + '</button>';
+      if (date.getDate() === 1) {
+        html += '<span class="monthtag">' + MON_ABBR[date.getMonth()] + '</span>';
+      }
+      html += '<div class="chips">';
+      for (i = 0; i < lay.days[d].chips.length; i++) {
+        html += MonthView.chipHTML(lay.days[d].chips[i].ev, lay.days[d].chips[i].slot, past, null);
+      }
+      /* the overflow button is minted once and toggled, never re-created */
+      html += '<button class="more" data-act="more" data-d="' + key + '" tabindex="-1" hidden' +
+              ' style="--slot:' + (MonthView.cap - 1) + '"></button>';
+      html += '</div></div>';
+    }
+
+    /* spanning bars live in a row-level layer so they can cross day cells */
+    html += '<div class="rowspans">';
+    for (i = 0; i < lay.spans.length; i++) {
+      html += MonthView.chipHTML(lay.spans[i].ev, lay.spans[i].slot,
+                                 lay.spans[i].ev.end < today, lay.spans[i]);
+    }
+    html += '</div>';
+
+    node.innerHTML = html;
+
+    /* cache the row's chip nodes so re-packing is an O(chips) attribute loop */
+    var chips = node.getElementsByClassName('chip'), list = [];
+    for (i = 0; i < chips.length; i++) list.push(chips[i]);
+    node._chipList = list;
+    node._more = node.getElementsByClassName('more');
+    Bands.applyTo(node, row);
+    MonthView.packRow(node, row);
+  },
+
+  packRow: function (node, row) {
+    if (!node._chipList) return;
+    var lay = Layout.week(MonthView.weekStartOf(row), MonthView.cap, false);
+    var list = node._chipList, i, d, el, it, ev, id, slot;
+
+    /* 1. pure geometry first: which chips survive this pack, and in which slot */
+    var slotOf = {};
+    for (i = 0; i < lay.spans.length; i++) {
+      it = lay.spans[i];
+      if (!it.hidden) slotOf[it.ev.id] = it.slot;
+    }
+    for (d = 0; d < 7; d++) {
+      for (i = 0; i < lay.days[d].chips.length; i++) {
+        it = lay.days[d].chips[i];
+        if (!it.hidden) slotOf[it.ev.id] = it.slot;
+      }
+    }
+
+    /* 2. ONE pass over nodes that already exist. Every write here is an
+       attribute, a class or a custom property; there is no createElement, no
+       innerHTML and no removeChild on this path, which is why
+       MonthView.nodeCount() is bit-identical before and after (Debug asserts
+       it on every toggle when #debug is on). */
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      id = el.getAttribute('data-id');
+      slot = slotOf[id];
+      if (slot === undefined) {
+        if (!el.hasAttribute('data-over')) el.setAttribute('data-over', '1');
+      } else {
+        if (el.hasAttribute('data-over')) el.removeAttribute('data-over');
+        if (el._slot !== slot) { el.style.setProperty('--slot', slot); el._slot = slot; }
+      }
+      ev = Store.byId[id];
+      if (!ev) continue;
+      var nomatch = !Filter.matchesQuery(ev);
+      if (nomatch !== el.classList.contains('is-nomatch')) {
+        el.classList.toggle('is-nomatch', nomatch);
+        if (nomatch) el.setAttribute('aria-hidden', 'true');
+        else el.removeAttribute('aria-hidden');
+      }
+      if (ev.task) el.classList.toggle('is-done', !!ev.done);
+      el.classList.toggle('is-flash', MonthView.flashId === id);
+    }
+
+    /* 3. the overflow button is minted once per day cell; only its text, its
+       slot and its hidden flag ever change */
+    for (d = 0; d < 7; d++) {
+      el = node._more[d];
+      if (!el) continue;
+      var more = lay.days[d].more;
+      if (more > 0) {
+        var label = T.more(more);
+        if (el.textContent !== label) {
+          el.textContent = label;
+          el.setAttribute('aria-label', T.moreAria(more));
+        }
+        el.style.setProperty('--slot', MonthView.cap - 1);
+        if (el.hidden) el.hidden = false;
+      } else if (!el.hidden) {
+        el.hidden = true;
+      }
+    }
+  },
+
+  chipHTML: function (ev, slot, past, span) {
+    var cat = CAT_BY_ID[ev.cat] || CAT_BY_ID.personal;
+    var cls = 'chip';
+    var style = '--slot:' + slot;
+    if (span) {
+      cls += ' is-span';
+      if (span.contL) cls += ' is-cont-l';
+      if (span.contR) cls += ' is-cont-r';
+      style += ';--c0:' + span.c0 + ';--cw:' + (span.c1 - span.c0 + 1);
+    }
+    if (past) cls += ' is-past';
+    if (ev.task) cls += ' is-task';
+    if (ev.done) cls += ' is-done';
+    if (!Filter.matchesQuery(ev)) cls += ' is-nomatch';
+    if (MonthView.flashId && ev.id === MonthView.flashId) cls += ' is-flash';
+    var time = (ev.allDay || ev.task) ? '' :
+      '<span class="chip-time">' + Util.time(ev.start) + '</span>';
+    /* the name is on the element, not in its text, so COMPACT density can hide
+       the title without taking it away from a screen reader — and the same
+       string is the hover tooltip that gives the title back to a mouse. It
+       always contains the visible text, so label-in-name still holds in the
+       comfortable ramp. */
+    var label = Util.esc(ev.title + ' · ' + (ev.allDay ? T.allDay : Util.range(ev)) +
+                         ' · ' + cat.name);
+    return '<button class="' + cls + '" data-cat="' + ev.cat + '" data-id="' + ev.id +
+           '" data-act="event" tabindex="-1" aria-label="' + label + '" title="' + label +
+           '" style="' + style + '">' +
+           '<svg class="ico ico-12" aria-hidden="true"><use href="' + cat.icon + '"/></svg>' +
+           '<span class="chip-title">' + Util.esc(ev.title) + '</span>' + time + '</button>';
+  },
+
+  /* the confirmation flash is a paint property, not a race against a smooth
+     scroll: whichever frame the destination row is mounted on, it fires */
+  flash: function (id) {
+    MonthView.flashId = id;
+    MonthView.repackVisible();
+    setTimeout(function () {
+      MonthView.flashId = null;
+      var n = document.getElementsByClassName('is-flash');
+      while (n.length) n[0].classList.remove('is-flash');
+    }, 1400);
+  },
+
+  /* ---- sticky title cross-fade across the boundary (c1) ------------------ */
+  updateTitle: function () {
+    var sc = MonthView.el.scroller;
+    var anchorPx = sc.scrollTop + Math.min(160, sc.clientHeight * 0.22);
+    var row = Util.clamp(Math.floor(anchorPx / MonthView.rowH), 0, MonthView.TOTAL - 1);
+    var cur = Bands.monthOfRow(row);
+    var next = cur, boundaryRow = row + 1, guard = 0;
+    while (guard++ < 8 && boundaryRow < MonthView.TOTAL) {
+      next = Bands.monthOfRow(boundaryRow);
+      if (next !== cur) break;
+      boundaryRow++;
+    }
+    var dy = boundaryRow * MonthView.rowH - anchorPx;
+    var FADE = MonthView.rowH;
+    var t = Util.clamp((FADE - dy) / FADE, 0, 1);
+    MonthView.paintTitle(cur, next, t);
+  },
+
+  paintTitle: function (curMi, nextMi, t) {
+    var A = Util.$('titleA'), B = Util.$('titleB');
+    if (MonthView.titleMonth !== curMi) {
+      MonthView.titleMonth = curMi;
+      MonthView.setLayer(A, curMi);
+    }
+    if (MonthView.titleNext !== nextMi) {
+      MonthView.titleNext = nextMi;
+      MonthView.setLayer(B, nextMi);
+    }
+    A.style.opacity = (1 - t).toFixed(3);
+    A.style.transform = 'translateY(' + (-t * 9).toFixed(2) + 'px)';
+    B.style.opacity = t.toFixed(3);
+    B.style.transform = 'translateY(' + ((1 - t) * 9).toFixed(2) + 'px)';
+  },
+
+  setLayer: function (el, mi) {
+    var y = Math.floor(mi / 12), m = mi % 12;
+    el.firstElementChild.textContent = MON_EN[m];
+    el.lastElementChild.textContent = y;
+  },
+
+  /* the week the reader is on — what the anchor follows */
+  anchorDate: function () { return MonthView.weekStartOf(MonthView.anchorRow()); },
+
+  visibleRange: function () {
+    var rows = MonthView.visibleRows();
+    var a = MonthView.weekStartOf(rows[0]);
+    var b = Util.addDays(MonthView.weekStartOf(rows[1]), 6);
+    b.setHours(23, 59, 59, 999);
+    return [a, b];
+  }
+};
+/* ============================== 8. WEEK VIEW ============================== */
+var WeekView = {
+  weekStart: null, hourH: 48, pitch: 24, built: false, el: {},
+
+  init: function () {
+    WeekView.el.head    = Util.$('wvHead');
+    WeekView.el.allday  = Util.$('wvAllday');
+    WeekView.el.layer   = Util.$('wvAlldayLayer');
+    WeekView.el.scroll  = Util.$('wvScroll');
+    WeekView.el.grid    = Util.$('wvGrid');
+    WeekView.build();
+  },
+
+  build: function () {
+    var html = '<div class="wv-hourcol">';
+    for (var h = 1; h < 24; h++) {
+      html += '<div class="hour-label" style="top:' + (h * 100 / 24) + '%">' +
+              Util.pad2(h) + ':00</div>';
+    }
+    html += '</div>';
+    for (var d = 0; d < 7; d++) html += '<div class="wv-col" data-col="' + d + '"></div>';
+    WeekView.el.grid.innerHTML = html;
+    WeekView.built = true;
+  },
+
+  colPx: 140,
+  measure: function () {
+    var cs = getComputedStyle(document.documentElement);
+    var v = parseFloat(cs.getPropertyValue('--hour-h'));
+    WeekView.hourH = isNaN(v) ? 48 : v;
+    var pv = parseFloat(cs.getPropertyValue('--chip-pitch'));
+    WeekView.pitch = isNaN(pv) ? 24 : pv;
+    var first = WeekView.el.grid.querySelector('.wv-col');
+    if (first) WeekView.colPx = first.getBoundingClientRect().width || 140;
+  },
+
+  show: function (date) {
+    WeekView.weekStart = Util.startOfWeek(date);
+    WeekView.measure();
+    WeekView.render();
+  },
+
+  /* render MINTS the week with the category gate open — one node per event —
+     then hands over to pack(). A filter toggle calls pack() alone. */
+  render: function () {
+    if (!WeekView.weekStart) return;
+    var ws = WeekView.weekStart, today = App.today, i, d;
+
+    /* --- header ---------------------------------------------------------- */
+    var head = '<div class="wv-hcell"></div>';
+    for (d = 0; d < 7; d++) {
+      var date = Util.addDays(ws, d);
+      var isToday = Util.sameDay(date, today);
+      var past = date < today && !isToday;
+      var hol = Store.holiday(date);
+      var cls = 'wv-hcell';
+      if (d >= 5) cls += ' is-weekend';
+      if (hol) cls += ' is-holiday';
+      if (isToday) cls += ' is-today';
+      if (past) cls += ' is-past';
+      head += '<div class="' + cls + '" data-act="day" data-d="' + Util.key(date) + '" ' +
+              'role="button" tabindex="-1" aria-label="' +
+              Util.esc(Util.dateFull(date) + (hol ? ', holiday: ' + hol : '')) + '">' +
+              '<div class="wv-hw">' + WDAY_EN[d] + '</div>' +
+              '<div class="wv-hd">' + date.getDate() + '</div></div>';
+    }
+    WeekView.el.head.innerHTML = head;
+
+    /* --- all-day strip (gate open) ---------------------------------------- */
+    var lanes = Layout.alldayLanes(ws, true), ah = '';
+    for (i = 0; i < lanes.length; i++) {
+      var sp = lanes[i];
+      var cls2 = 'chip is-span';
+      if (sp.ev.end < today) cls2 += ' is-past';
+      if (sp.contL) cls2 += ' is-cont-l';
+      if (sp.contR) cls2 += ' is-cont-r';
+      if (!Filter.matchesQuery(sp.ev)) cls2 += ' is-nomatch';
+      var cat = CAT_BY_ID[sp.ev.cat];
+      ah += '<button class="' + cls2 + '" data-cat="' + sp.ev.cat + '" data-id="' + sp.ev.id +
+            '" data-act="event" style="--slot:' + sp.slot + ';--c0:' + sp.c0 +
+            ';--cw:' + (sp.c1 - sp.c0 + 1) + '">' +
+            '<svg class="ico ico-12" aria-hidden="true"><use href="' + cat.icon + '"/></svg>' +
+            '<span class="chip-title">' + Util.esc(sp.ev.title) + '</span></button>';
+    }
+    WeekView.el.layer.innerHTML = ah;
+    WeekView.el.layer._map = WeekView.indexOf(WeekView.el.layer);
+
+    /* --- timed columns (gate open) ---------------------------------------- */
+    var cols = WeekView.el.grid.querySelectorAll('.wv-col');
+    for (d = 0; d < 7; d++) {
+      var date2 = Util.addDays(ws, d);
+      var col = cols[d];
+      col.className = 'wv-col' +
+        (Store.holiday(date2) ? ' is-holiday' : '') +
+        (Util.sameDay(date2, today) ? ' is-today' : '');
+      var packed = Layout.columns(Store.day(date2));
+      var h = '';
+      for (i = 0; i < packed.length; i++) h += WeekView.eventHTML(packed[i]);
+      col.innerHTML = h;
+      col._map = WeekView.indexOf(col);
+    }
+    WeekView.cols = cols;
+
+    /* --- now line --------------------------------------------------------- */
+    var old = WeekView.el.grid.querySelector('.nowline');
+    if (old) old.parentNode.removeChild(old);
+    var now = new Date();
+    if (now >= ws && now < Util.addDays(ws, 7)) {
+      var line = document.createElement('div');
+      line.className = 'nowline';
+      line.style.left = 'var(--hourcol-w)';
+      line.style.top = (Util.minutes(now) / 60 * WeekView.hourH) + 'px';
+      WeekView.el.grid.appendChild(line);
+    }
+    WeekView.pack();
+  },
+
+  indexOf: function (root) {
+    var n = root.children, map = {}, i;
+    for (i = 0; i < n.length; i++) map[n[i].getAttribute('data-id')] = n[i];
+    return map;
+  },
+
+  /* c6 — re-pack the columns by writing custom properties on existing nodes.
+     Category-hidden events are already display:none via the static :root rule,
+     and Layout excludes exactly the same set, so the two agree by construction. */
+  pack: function () {
+    if (!WeekView.weekStart || !WeekView.cols) return;
+    var ws = WeekView.weekStart, i, d, el, ev;
+
+    var lanes = Layout.alldayLanes(ws, false), maxLane = 0;
+    var amap = WeekView.el.layer._map || {};
+    for (i = 0; i < lanes.length; i++) {
+      el = amap[lanes[i].ev.id];
+      if (!el) continue;
+      maxLane = Math.max(maxLane, lanes[i].slot + 1);
+      el.style.setProperty('--slot', lanes[i].slot);
+    }
+    WeekView.el.allday.style.minHeight = (8 + Math.max(1, maxLane) * WeekView.pitch) + 'px';
+
+    for (d = 0; d < 7; d++) {
+      var col = WeekView.cols[d], map = col._map || {};
+      var packed = Layout.columns(Store.day(Util.addDays(ws, d)).filter(Filter.visible));
+      for (i = 0; i < packed.length; i++) {
+        el = map[packed[i].ev.id];
+        if (el) WeekView.place(el, packed[i]);
+      }
+    }
+    /* search state is the only other per-node flag */
+    var all = WeekView.el.grid.getElementsByClassName('wv-ev');
+    for (i = 0; i < all.length; i++) {
+      ev = Store.byId[all[i].getAttribute('data-id')];
+      if (!ev) continue;
+      var nm = !Filter.matchesQuery(ev);
+      if (nm !== all[i].classList.contains('is-nomatch')) {
+        all[i].classList.toggle('is-nomatch', nm);
+        if (nm) all[i].setAttribute('aria-hidden', 'true');
+        else all[i].removeAttribute('aria-hidden');
+      }
+    }
+  },
+
+  /* Two concurrent events still split a ~133px day column into two ~76px
+     chips, which is wide enough for a truncated title — that case is left
+     exactly as it was. From THREE up the equal split drops to ~50px and every
+     chip in the cluster loses its text at once, which is how a busy afternoon
+     turned into a row of blank coloured rectangles. So a 3+ cluster cascades
+     instead: each covered event yields a fixed ~26px tab (rail + glyph, the
+     two things c2 needs) and whatever is on top of it keeps a full, titled
+     chip. Nothing in the cluster is ever a wide fill with no words in it. */
+  CASCADE_AT: 3,
+  geom: function (p) {
+    var n = p.cols || 1;
+    var colPx = WeekView.colPx || 140;
+    if (n >= WeekView.CASCADE_AT) {
+      /* the topmost chip keeps at least half the column (capped at 84px), and
+         the tabs under it divide what is left, 20–30px each */
+      var keep = Math.min(colPx * 0.5, 84);
+      var step = Util.clamp((colPx - keep) / (n - 1), 20, 30);
+      var lPx = Math.min(p.col * step, Math.max(0, colPx - keep));
+      var wPx = p.covered ? step : colPx - lPx;
+      return { l: lPx / colPx * 100, w: wPx / colPx * 100, z: p.col + 1, tab: !!p.covered };
+    }
+    var wPct = 100 / n;
+    var leftPct = p.col * wPct;
+    var widthPct = wPct * (p.span || 1);
+    if (n > 1 && (p.span || 1) === 1) widthPct *= 1.14;   /* slight overlap */
+    if (leftPct + widthPct > 100) widthPct = 100 - leftPct;
+    return { l: leftPct, w: widthPct, z: p.col + 1, tab: false };
+  },
+
+  place: function (el, p) {
+    var g = WeekView.geom(p);
+    el.style.setProperty('--l', g.l.toFixed(3));
+    el.style.setProperty('--w', g.w.toFixed(3));
+    el.style.setProperty('--z', g.z);
+    el.classList.toggle('is-tab', g.tab);
+    el.classList.toggle('is-narrow', !g.tab && WeekView.colPx * g.w / 100 < 74);
+  },
+
+  eventHTML: function (p) {
+    var ev = p.ev, cat = CAT_BY_ID[ev.cat] || CAT_BY_ID.personal;
+    var top = Util.minutes(ev.start) / 60 * WeekView.hourH;
+    var mins = Math.max(15, (ev.end - ev.start) / 60000);
+    var h = Math.max(12, mins / 60 * WeekView.hourH) - 2;
+    var g = WeekView.geom(p);
+    var cls = 'wv-ev';
+    if (ev.end < App.today) cls += ' is-past';
+    if (h < 30) cls += ' is-tiny';
+    if (g.tab) cls += ' is-tab';
+    else if (WeekView.colPx * g.w / 100 < 74) cls += ' is-narrow';
+    if (!Filter.matchesQuery(ev)) cls += ' is-nomatch';
+    if (ev.task) cls += ' is-task';
+    return '<button class="' + cls + '" data-cat="' + ev.cat + '" data-id="' + ev.id +
+      '" data-act="event" style="--t:' + top.toFixed(1) + ';--h:' + h.toFixed(1) +
+      ';--l:' + g.l.toFixed(3) + ';--w:' + g.w.toFixed(3) + ';--z:' + g.z + '">' +
+      '<span class="t"><svg class="ico ico-12" aria-hidden="true"><use href="' + cat.icon +
+      '"/></svg><span>' + Util.esc(ev.title) + '</span></span>' +
+      (h >= 30 ? '<span class="m">' + Util.range(ev) + (ev.loc ? ' · ' + Util.esc(ev.loc) : '') +
+        '</span>' : '') + '</button>';
+  },
+
+  flash: function (id) {
+    var sel = '[data-id="' + id + '"]';
+    var el = WeekView.el.grid.querySelector(sel) || WeekView.el.layer.querySelector(sel);
+    if (!el) return;
+    el.classList.add('is-flash');
+    setTimeout(function () { el.classList.remove('is-flash'); }, 1400);
+  },
+
+  scrollToHour: function (h) {
+    WeekView.el.scroll.scrollTop = Math.max(0, h * WeekView.hourH - 24);
+  },
+  visibleRange: function () {
+    var a = WeekView.weekStart;
+    var b = Util.addDays(a, 6); b.setHours(23, 59, 59, 999);
+    return [a, b];
+  }
+};
+
+/* ============================== 9. FILTERS ================================ */
+/* c6 — the interaction path is ONE attribute write on :root plus an O(chips)
+   attribute loop over nodes that already exist. The static rules in stylesheet
+   section 4 do the hiding across the grid, the week view AND the agenda rail;
+   packRow/pack then re-seat the survivors so a hidden chip never leaves a hole
+   in a day's stack. Nothing is created, moved in the tree or destroyed, and the
+   whole thing is synchronous — there is no deferred second stage, so there is
+   no two-stage flicker either. */
+var Filters = {
+  open: false,
+
+  init: function () {
+    var list = Util.$('fpList'), html = '';
+    CATS.forEach(function (c) {
+      html += '<li class="fp-row" data-cat="' + c.id + '">' +
+        '<button class="fp-toggle" type="button" data-act="toggle" data-cat="' + c.id +
+        '" aria-pressed="true">' +
+        '<span class="fp-dot" aria-hidden="true"></span>' +
+        '<svg class="fp-icon" aria-hidden="true"><use href="' + c.icon + '"/></svg>' +
+        '<span class="fp-name">' + c.name + '</span>' +
+        '<span class="fp-count" data-count="' + c.id + '">0</span></button>' +
+        '<button class="fp-only" type="button" data-act="solo" data-cat="' + c.id +
+        '" aria-label="' + Util.esc(T.onlyAria(c.name)) + '">' +
+        '<svg class="ico ico-10" aria-hidden="true"><use href="#i-filter"/></svg>' +
+        T.only + '</button></li>';
+    });
+    list.innerHTML = html;
+
+    /* Every filter action lives here, in the popover, and each row carries its
+       own "Only" button — so isolating a category is ONE click once the
+       popover is open, and the topbar chip that opens it already says what is
+       filtered without being opened at all. */
+    Util.$('filterPanel').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-act]') : null;
+      if (!b) return;
+      var act = b.getAttribute('data-act');
+      if (act === 'toggle') Filters.setFilter(b.getAttribute('data-cat'), b.getAttribute('aria-pressed') === 'false');
+      else if (act === 'solo') Filters.solo(b.getAttribute('data-cat'));
+    });
+    Util.$('fpReset').addEventListener('click', function () { Filters.clear(); });
+    Util.$('emptyAct').addEventListener('click', function () { Filters.clear(); });
+
+    Util.$('btnFilter').addEventListener('click', function () { Filters.toggle(); });
+    Util.$('filterPop').addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      if (Filters.isFiltered()) Filters.clear(); else Filters.toggle(false);
+    });
+    document.addEventListener('pointerdown', function (e) {
+      if (!Filters.open) return;
+      if (Util.$('filterPop').contains(e.target)) return;
+      if (Util.$('btnFilter').contains(e.target)) return;
+      Filters.toggle(false);
+    }, true);
+    window.addEventListener('resize', function () { if (Filters.open) Filters.position(); },
+      { passive: true });
+  },
+
+  /* ---- the popover: every filter action the strip cannot express --------- */
+  toggle: function (on) {
+    var want = on === undefined ? !Filters.open : on;
+    if (want === Filters.open) return;
+    Filters.open = want;
+    var pop = Util.$('filterPop'), btn = Util.$('btnFilter');
+    btn.setAttribute('aria-expanded', want ? 'true' : 'false');
+    pop.hidden = !want;
+    if (want) {
+      Filters.position();
+      var first = pop.querySelector('.fp-toggle');
+      if (first) first.focus({ preventScroll: true });
+    } else if (document.activeElement && pop.contains(document.activeElement)) {
+      btn.focus({ preventScroll: true });
+    }
+  },
+
+  position: function () {
+    var pop = Util.$('filterPop');
+    var r = Util.$('btnFilter').getBoundingClientRect();
+    var m = 8;
+    var left = Util.clamp(r.right - pop.offsetWidth, m,
+      Math.max(m, window.innerWidth - pop.offsetWidth - m));
+    var top = Util.clamp(r.bottom + 6, m,
+      Math.max(m, window.innerHeight - pop.offsetHeight - m));
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+  },
+
+  isFiltered: function () { return Filter.active(); },
+
+  /* the one visible category when exactly one is left, else null */
+  soloOf: function () {
+    var on = null, n = 0;
+    for (var i = 0; i < CATS.length; i++) {
+      if (!Filter.off[CATS[i].id]) { on = CATS[i].id; n++; }
+    }
+    return n === 1 ? on : null;
+  },
+
+  setFilter: function (cat, on) {
+    if (on) delete Filter.off[cat]; else Filter.off[cat] = true;
+    var n = CAT_BY_ID[cat].name;
+    Filters.commit(on ? T.say.show(n) : T.say.hide(n));
+  },
+
+  solo: function (cat) {
+    Filter.off = {};
+    CATS.forEach(function (c) { if (c.id !== cat) Filter.off[c.id] = true; });
+    Filters.commit(T.say.solo(CAT_BY_ID[cat].name));
+  },
+
+  clear: function () {
+    Filter.off = {};
+    Filters.commit(T.say.cleared);
+  },
+
+  commit: function (msg) {
+    var t0 = performance.now();
+    var before = Debug.on ? MonthView.nodeCount() : 0;
+
+    /* 1. the visibility itself: one attribute on :root */
+    document.documentElement.setAttribute('data-off', Filter.keys().join(' '));
+
+    /* 2. re-seat the survivors — attribute writes on the existing nodes */
+    if (App.state.view === 'month') MonthView.repackVisible();
+    else WeekView.pack();
+
+    /* 3. chrome. All of this is text, an attribute or a hidden flag — never
+       structure. The popover rows were minted once in init(); the topbar chip
+       is a single node in the document. */
+    var toggles = Util.$('fpList').querySelectorAll('.fp-toggle');
+    for (var i = 0; i < toggles.length; i++) {
+      var c = toggles[i].getAttribute('data-cat');
+      toggles[i].setAttribute('aria-pressed', Filter.off[c] ? 'false' : 'true');
+    }
+    Filters.refreshCounts();
+    Filters.syncChrome();
+    Rail.sync();
+    App.syncEmptyState();
+    Popover.close({ restoreFocus: false });
+
+    App.announce(msg);
+    Debug.afterFilter(before, performance.now() - t0);
+  },
+
+  refreshCounts: function () {
+    var r = App.rangeOfView();
+    var counts = Store.countsInRange(r[0], r[1]);
+    var nodes = Util.$('fpList').querySelectorAll('[data-count]');
+    for (var i = 0; i < nodes.length; i++) {
+      var c = nodes[i].getAttribute('data-count');
+      nodes[i].textContent = counts[c] == null ? '0' : counts[c];
+    }
+  },
+
+  syncChrome: function () {
+    var n = Filter.keys().length;
+    var badge = Util.$('fpBadge');
+    if (n === 0) { badge.hidden = true; }
+    else { badge.hidden = false; badge.textContent = T.hiddenBadge(n); }
+    Util.$('fpReset').disabled = n === 0;
+
+    /* The topbar chip IS the filter indicator — three attribute writes and one
+       textContent on a node that already exists (c6). It names the state in
+       words at rest, so removing the nine-glyph strip cost no legibility:
+       "All" / "Meetings only" / "3 hidden". */
+    var chip = Util.$('btnFilter'), solo = Filters.soloOf(), state, word;
+    if (solo) {
+      state = 'solo'; word = T.soloChip(CAT_BY_ID[solo].name);
+      chip.setAttribute('data-cat', solo);
+      Util.$('fchipUse').setAttribute('href', CAT_BY_ID[solo].icon);
+    } else {
+      state = n === 0 ? 'all' : 'off';
+      word = n === 0 ? T.allChip : T.hiddenBadge(n);
+      chip.removeAttribute('data-cat');
+      Util.$('fchipUse').setAttribute('href', '#i-filter');
+    }
+    chip.setAttribute('data-state', state);
+    Util.$('fchipText').textContent = word;
+    var label = n === 0 ? T.allCats : (solo ? word : T.catsFiltered(n));
+    chip.setAttribute('aria-label', T.filterBtn(label));
+    chip.setAttribute('title', T.filterBtn(label));
+  }
+};
+
+/* ============================= 9b. DENSITY ================================
+ * The month grid ships COMPACT: a day's events are marks, not text bars. The
+ * comfortable ramp puts the titles and times back. This is geometry only —
+ * one attribute on :root swaps the chip tokens, and the rows are repainted
+ * because the change is a layout change, not a filter (the c6 no-node-churn
+ * contract covers the filter path, which this is not on).
+ * ========================================================================= */
+var Density = {
+  KEY: 'chrono.density',
+  mode: 'compact',
+
+  init: function () {
+    var stored = null;
+    try { stored = sessionStorage.getItem(Density.KEY); } catch (e) { stored = null; }
+    Density.apply(stored === 'comfortable' ? 'comfortable' : 'compact', false);
+    Util.$('btnDensity').addEventListener('click', function () {
+      Density.apply(Density.mode === 'compact' ? 'comfortable' : 'compact', true);
+    });
+  },
+
+  apply: function (mode, repaint) {
+    Density.mode = mode;
+    document.documentElement.setAttribute('data-density', mode);
+    try { sessionStorage.setItem(Density.KEY, mode); } catch (e) {}
+    /* the glyph shows the density the button switches TO, like the theme one */
+    Util.$('densityUse').setAttribute('href',
+      mode === 'compact' ? '#i-den-comfy' : '#i-den-compact');
+    Util.$('densityLabel').textContent = T.densityItem(mode);
+    Util.$('btnDensity').setAttribute('aria-label', T.density(mode));
+    Util.$('btnDensity').setAttribute('title', T.density(mode) + ' (D)');
+    if (!repaint) return;
+    if (App.state.view === 'month') {
+      /* row height can differ between the two densities on a coarse pointer,
+         so re-seat from the anchor through the one placement function — the
+         date under the reader survives the switch (c7) */
+      var anchor = App.state.anchorDate || App.state.focusDate || App.today;
+      MonthView.measure();
+      MonthView.render(true);
+      MonthView.el.scroller.scrollTop = MonthView.scrollTopFor(anchor);
+      MonthView.render(false);
+      MonthView.updateTitle();
+      App.state.anchorDate = anchor;
+    }
+    App.announce(T.say.density(mode));
+  }
+};
+
+/* ============================ 9c. OVERFLOW MENU ===========================
+ * The two appearance switches. They are used at most once in a session, so
+ * they do not hold a seat on the 52px bar; the ⋯ button owns them. Open/close
+ * is the same contract the filter popover uses — click, outside pointerdown,
+ * Escape — and the menu closes as soon as an item is chosen so the bar never
+ * stays expanded behind the grid.
+ * ========================================================================= */
+var Overflow = {
+  open: false,
+
+  init: function () {
+    Util.$('btnMore').addEventListener('click', function () { Overflow.toggle(); });
+    Util.$('ovMenu').addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('.ovitem')) Overflow.toggle(false);
+    });
+    Util.$('ovMenu').addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      Overflow.toggle(false);
+    });
+    document.addEventListener('pointerdown', function (e) {
+      if (!Overflow.open) return;
+      if (Util.$('btnMore').contains(e.target)) return;
+      if (Util.$('ovMenu').contains(e.target)) return;
+      Overflow.toggle(false);
+    }, true);
+  },
+
+  toggle: function (on) {
+    var want = on === undefined ? !Overflow.open : on;
+    if (want === Overflow.open) return;
+    Overflow.open = want;
+    var menu = Util.$('ovMenu'), btn = Util.$('btnMore');
+    btn.setAttribute('aria-expanded', want ? 'true' : 'false');
+    menu.hidden = !want;
+    if (want) {
+      var first = menu.querySelector('.ovitem');
+      if (first) first.focus({ preventScroll: true });
+    } else if (document.activeElement && menu.contains(document.activeElement)) {
+      btn.focus({ preventScroll: true });
+    }
+  }
+};
+
+/* ================================ 10. RAIL ================================ */
+/* Unified calendar + tasks: the day's agenda and the open task list share one
+   rail, one type ramp and one colour system. */
+var Rail = {
+  init: function () {
+    Util.$('railScroll').addEventListener('click', function (e) {
+      var box = e.target.closest ? e.target.closest('[data-act="task"]') : null;
+      if (box) {
+        var ev = Store.byId[box.getAttribute('data-id')];
+        if (ev) {
+          ev.done = !ev.done;
+          Rail.render();
+          if (App.state.view === 'month') MonthView.repackVisible(); else WeekView.pack();
+        }
+        return;
+      }
+      var item = e.target.closest ? e.target.closest('[data-act="event"]') : null;
+      if (item) {
+        var ev2 = Store.byId[item.getAttribute('data-id')];
+        if (ev2) Popover.openEvent(item, ev2);
+      }
+    });
+  },
+
+  /* render MINTS the day: every item for the focused date gets a node whether
+     or not its category is currently on. Category visibility is the static
+     :root[data-off~=...] rule; sync() only re-counts. */
+  render: function () {
+    var date = App.state.focusDate;
+    Util.$('railDate').textContent = Util.dateLongEn(date);
+    /* c5 — the rail does NOT name the holiday. The cell tint indicates it and
+       the popover is the interaction-gated reveal. */
+    Util.$('railSub').textContent = MON_EN[date.getMonth()] + ' ' + date.getFullYear() +
+      (Util.sameDay(date, App.today) ? ' · ' + T.today : '');
+
+    var dEnd = Util.startOfDay(date); dEnd.setHours(23, 59, 59, 999);
+    var spans = Store.spansIn(Util.startOfDay(date), dEnd);
+    var dayList = Store.day(date);
+    var timed = [], tasks = [], i;
+    for (i = 0; i < dayList.length; i++) (dayList[i].task ? tasks : timed).push(dayList[i]);
+
+    var upEnd = Util.addDays(date, 7); upEnd.setHours(23, 59, 59, 999);
+    var up = Store.all.filter(function (e) {
+      return e.task && !e.done && e.start > dEnd && e.start <= upEnd;
+    }).sort(function (a, b) { return a.start - b.start; });
+
+    var html =
+      Rail.group('allday', T.sect.allday, '', spans.map(function (e) { return Rail.item(e, true); })) +
+      Rail.group('schedule', T.sect.schedule, T.emptySchedule,
+                 timed.map(function (e) { return Rail.item(e, false); })) +
+      Rail.group('tasks', T.sect.tasks, T.emptyTasks,
+                 tasks.map(function (e) { return Rail.taskItem(e, false); })) +
+      Rail.group('next', T.sect.next, '', up.map(function (e) { return Rail.taskItem(e, true); }));
+
+    Util.$('railScroll').innerHTML = html;
+    Rail.sync();
+  },
+
+  group: function (id, label, empty, items) {
+    return '<section class="ag-group" data-group="' + id + '">' +
+      '<div class="ag-sect">' + label + '<span class="n"></span></div>' +
+      items.join('') +
+      (empty ? '<div class="ag-empty" hidden>' + empty + '</div>' : '') +
+      '</section>';
+  },
+
+  /* c6 — a filter toggle never rebuilds the rail. Its items are already hidden
+     by the same static rule that hides the chips; sync() re-counts the visible
+     ones and writes the section number, the empty line's hidden flag and (for
+     the two optional sections) the group's hidden flag. Text and flags only —
+     no innerHTML on this path. */
+  sync: function () {
+    var groups = Util.$('railScroll').getElementsByClassName('ag-group');
+    for (var g = 0; g < groups.length; g++) {
+      var grp = groups[g];
+      var items = grp.getElementsByClassName('ag-item');
+      var n = 0;
+      for (var i = 0; i < items.length; i++) {
+        if (!Filter.off[items[i].getAttribute('data-cat')]) n++;
+      }
+      var num = grp.querySelector('.ag-sect .n');
+      if (num && num.textContent !== '' + n) num.textContent = n;
+      var empty = grp.querySelector('.ag-empty');
+      if (empty) { if (empty.hidden !== (n > 0)) empty.hidden = n > 0; }
+      /* ALL-DAY and NEXT 7 DAYS have no empty copy: they simply go away */
+      else if (grp.hidden !== (n === 0)) grp.hidden = n === 0;
+    }
+  },
+
+  item: function (ev, allDay) {
+    var cat = CAT_BY_ID[ev.cat] || CAT_BY_ID.personal;
+    var past = ev.end < App.today;
+    return '<button class="ag-item' + (past ? ' is-past' : '') + '" data-act="event" data-id="' +
+      ev.id + '" data-cat="' + ev.cat + '">' +
+      '<span class="ag-rail" aria-hidden="true"></span><span class="ag-body">' +
+      '<span class="ag-title"><svg class="ico ico-12" aria-hidden="true"><use href="' +
+      cat.icon + '"/></svg><span>' + Util.esc(ev.title) + '</span>' +
+      (ev.rec ? '<svg class="ico ico-10" aria-hidden="true"><use href="#i-recurring"/></svg>' : '') +
+      (ev.video ? '<svg class="ico ico-10" aria-hidden="true"><use href="#i-video"/></svg>' : '') +
+      '</span><span class="ag-meta"><span class="ag-time">' +
+      (allDay ? T.allDay : Util.range(ev)) + '</span>' +
+      (ev.loc ? '<span>· ' + Util.esc(ev.loc) + '</span>' : '') + '</span></span></button>';
+  },
+
+  taskItem: function (ev, withDate) {
+    return '<div class="ag-item' + (ev.done ? ' is-done' : '') + '" data-cat="task">' +
+      '<button class="task-box" data-act="task" data-id="' + ev.id +
+      '" aria-pressed="' + (ev.done ? 'true' : 'false') + '" aria-label="' +
+      Util.esc(T.taskDone(ev.title)) + '"><svg class="ico ico-10"><use href="#i-check"/></svg>' +
+      '</button><span class="ag-body"><span class="ag-title"><span>' + Util.esc(ev.title) +
+      '</span></span>' + (withDate ? '<span class="ag-meta">' +
+      Util.dateLongEn(ev.start) + '</span>' : '') + '</span></div>';
+  }
+};
+
+/* ============================== 11. POPOVER =============================== */
+/* c5 — this popover is the only surface that RENDERS a holiday name. The grid
+   and the rail carry the holiday as cell colour alone; the name also lives in
+   the accessible name of a holiday cell, which is not rendered text. */
+var Popover = {
+  anchor: null, open: false,
+
+  init: function () {
+    Util.$('popClose').addEventListener('click', function () { Popover.close(); });
+    document.addEventListener('pointerdown', function (e) {
+      if (!Popover.open) return;
+      var pop = Util.$('pop');
+      if (pop.contains(e.target)) return;
+      if (Popover.anchor && Popover.anchor.contains && Popover.anchor.contains(e.target)) return;
+      Popover.close({ restoreFocus: false });
+    }, true);
+    window.addEventListener('resize', function () { if (Popover.open) Popover.position(); });
+    document.addEventListener('scroll', function () {
+      if (!Popover.open) return;
+      if (!Popover.anchor || !Popover.anchor.isConnected) { Popover.close({ restoreFocus: false }); return; }
+      var r = Popover.anchor.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight) { Popover.close({ restoreFocus: false }); return; }
+      Popover.position();
+    }, true);
+    Util.$('popList').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-id]') : null;
+      if (!b) return;
+      var ev = Store.byId[b.getAttribute('data-id')];
+      if (ev) Popover.openEvent(Popover.anchor, ev);
+    });
+  },
+
+  openEvent: function (anchorEl, ev) {
+    var cat = CAT_BY_ID[ev.cat] || CAT_BY_ID.personal;
+    var pop = Util.$('pop');
+    pop.setAttribute('data-cat', ev.cat);
+    Util.$('popUse').setAttribute('href', cat.icon);
+    Util.$('popTitle').textContent = ev.title;
+    Util.$('popWhenRow').hidden = false;
+    var days = Util.diffDays(ev.start, ev.end) + 1;
+    Util.$('popWhen').textContent = Util.dateFull(ev.start) + ' · ' +
+      (ev.allDay ? (days > 1 ? T.spanDays(days) : T.allDay) : Util.range(ev));
+    Util.$('popCatRow').hidden = false;
+    Util.$('popCat').textContent = cat.name;
+    var hol = Store.holiday(ev.start);
+    Util.$('popHolidayRow').hidden = !hol;
+    if (hol) Util.$('popHoliday').textContent = hol;
+    Util.$('popWhereRow').hidden = !ev.loc;
+    if (ev.loc) Util.$('popWhere').textContent = ev.loc;
+    Util.$('popList').hidden = true;
+    var note = [];
+    if (ev.rec) note.push(T.noteRecurring);
+    if (ev.video) note.push(T.noteVideo);
+    if (ev.task) note.push(ev.done ? T.noteTaskDone : T.noteTask);
+    if (ev.note) note.push(ev.note);
+    Util.$('popNote').hidden = note.length === 0;
+    Util.$('popNote').textContent = note.join(' · ');
+    Popover.show(anchorEl);
+  },
+
+  openDay: function (anchorEl, date) {
+    var pop = Util.$('pop');
+    var hol = Store.holiday(date);
+    pop.setAttribute('data-cat', hol ? 'holiday' : 'personal');
+    Util.$('popUse').setAttribute('href', hol ? '#i-holiday' : '#i-cal-month');
+    Util.$('popTitle').textContent = Util.dateLongEn(date);
+    Util.$('popWhenRow').hidden = false;
+    Util.$('popWhen').textContent = Util.dateFull(date);
+    Util.$('popCatRow').hidden = true;
+    Util.$('popHolidayRow').hidden = !hol;
+    if (hol) Util.$('popHoliday').textContent = hol;
+    Util.$('popWhereRow').hidden = true;
+    Util.$('popNote').hidden = true;
+
+    var dEnd = Util.startOfDay(date); dEnd.setHours(23, 59, 59, 999);
+    var items = Store.spansIn(Util.startOfDay(date), dEnd)
+      .concat(Store.day(date)).filter(Filter.visible);
+    var html = '';
+    items.forEach(function (ev) { html += '<li>' + Rail.item(ev, ev.allDay) + '</li>'; });
+    if (!items.length) html = '<li><div class="ag-empty">' + T.emptyDay + '</div></li>';
+    Util.$('popList').innerHTML = html;
+    Util.$('popList').hidden = false;
+    Popover.show(anchorEl);
+  },
+
+  show: function (anchorEl) {
+    Popover.anchor = anchorEl;
+    Popover.open = true;
+    var pop = Util.$('pop');
+    pop.hidden = false;
+    Popover.position();
+    Util.$('popClose').focus({ preventScroll: true });
+  },
+
+  position: function () {
+    var pop = Util.$('pop');
+    var a = Popover.anchor;
+    if (!a || !a.getBoundingClientRect) return;
+    var r = a.getBoundingClientRect();
+    var pw = pop.offsetWidth, ph = pop.offsetHeight;
+    var gap = 8, m = 8;
+    var top = r.bottom + gap, flip = 'below';
+    if (top + ph + m > window.innerHeight) {
+      top = r.top - ph - gap;
+      flip = 'above';
+      if (top < m) { top = Util.clamp(r.top, m, window.innerHeight - ph - m); flip = 'side'; }
+    }
+    var left = r.left;
+    if (left + pw + m > window.innerWidth) { left = window.innerWidth - pw - m; }
+    if (left < m) left = m;
+    pop.style.top = Math.round(top) + 'px';
+    pop.style.left = Math.round(left) + 'px';
+    pop.setAttribute('data-flip', flip);
+    var arrow = pop.querySelector('.pop-arrow');
+    var ax = Util.clamp(r.left + r.width / 2 - left - 5, 12, pw - 22);
+    arrow.style.left = ax + 'px';
+  },
+
+  close: function (opts) {
+    if (!Popover.open) return;
+    var restore = !opts || opts.restoreFocus !== false;
+    Popover.open = false;
+    Util.$('pop').hidden = true;
+    var a = Popover.anchor;
+    Popover.anchor = null;
+    if (restore && a && a.isConnected && a.focus) a.focus({ preventScroll: true });
+  }
+};
+/* =========================== 12. NL QUICK ADD ============================= */
+/* A real (if modest) parser: it consumes the tokens it understands and treats
+   whatever survives as the title, so the preview can show exactly what it did.
+   INPUT is bilingual on purpose — "friday 12:30 lunch" and "금요일 12시 30분
+   점심" both parse — but nothing here is ever displayed. Every string the
+   product renders comes from T, and T is English end to end. */
+var NL = {
+  WD_KO: { '월': 0, '화': 1, '수': 2, '목': 3, '금': 4, '토': 5, '일': 6 },
+  WD_EN: {
+    monday: 0, mon: 0, tuesday: 1, tue: 1, tues: 1, wednesday: 2, wed: 2,
+    thursday: 3, thu: 3, thur: 3, thurs: 3, friday: 4, fri: 4,
+    saturday: 5, sat: 5, sunday: 6, sun: 6
+  },
+  MONTHS: {
+    jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3,
+    may: 4, jun: 5, june: 5, jul: 6, july: 6, aug: 7, august: 7, sep: 8, sept: 8,
+    september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11
+  },
+  CAT_KW: [
+    ['task',     /할\s?일|todo|to-do|task\b/i],
+    ['deadline', /마감|데드라인|제출|기한|deadline|due\b|submit|invoice/i],
+    ['meeting',  /미팅|회의|싱크|스탠드업|킥오프|면담|인터뷰|리뷰|검토|1:1|meeting|sync|standup|stand-up|call\b|kickoff|interview|review\b|1on1/i],
+    ['travel',   /출장|여행|비행|항공|공항|이동|워크샵|flight|trip|travel|airport|drive\b|commute/i],
+    ['health',   /운동|헬스|병원|치과|검진|요가|러닝|필라테스|gym|run\b|yoga|doctor|dentist|physio|workout|clinic/i],
+    ['social',   /점심|저녁|회식|술|파티|생일|모임|커피|브런치|lunch|dinner|drinks|party|birthday|coffee|brunch|catch\s?up/i],
+    ['focus',    /집중|딥워크|작업|공부|리서치|정리|문서|focus|deep\s?work|writing|study|research|draft/i],
+    ['personal', /개인|은행|세탁|장보기|청소|personal|errand|bank|laundry|groceries/i]
+  ],
+  DUR: { meeting: 60, focus: 120, social: 90, health: 60, travel: 60, personal: 60, deadline: 30, task: 30 },
+
+  parse: function (input, today) {
+    var raw = String(input || '').trim();
+    if (!raw) return null;
+    var s = ' ' + raw + ' ';
+    var res = {
+      date: null, hasDate: false, start: null, end: null, allDay: true,
+      cat: 'personal', title: '', ok: false, hasTime: false, dur: null
+    };
+    function eat(re) {
+      var m = re.exec(s);
+      if (m) s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length);
+      return m;
+    }
+
+    /* ---- 0. explicit all-day ------------------------------------------- */
+    var allDayFlag = !!eat(/하루\s*종일|종일|all[\s-]?day/i);
+
+    /* ---- 1. time (range first, then single). Runs BEFORE duration so that
+              "10시 30분" is read as a clock, not as "30 minutes". ---------- */
+    var h1 = null, m1 = 0, h2 = null, m2 = 0;
+    var mr = eat(/(\d{1,2})(?::(\d{2}))?\s*[-–~]\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+    if (mr) {
+      h1 = parseInt(mr[1], 10); m1 = mr[2] ? parseInt(mr[2], 10) : 0;
+      h2 = parseInt(mr[3], 10); m2 = mr[4] ? parseInt(mr[4], 10) : 0;
+      var mer = (mr[5] || '').toLowerCase();
+      if (mer === 'pm') { if (h1 < 12) h1 += 12; if (h2 < 12) h2 += 12; }
+      if (mer === 'am' && h1 === 12) h1 = 0;
+      res.hasTime = true;
+    }
+    if (!res.hasTime) {
+      /* 시(?!간) — "2시간" is a duration, not two o'clock */
+      var mk = eat(/(오전|오후|아침|저녁|밤|새벽)?\s*(\d{1,2})\s*시(?!간)\s*(?:(\d{1,2})\s*분|(반))?/);
+      if (mk) {
+        h1 = parseInt(mk[2], 10); m1 = mk[3] ? parseInt(mk[3], 10) : (mk[4] ? 30 : 0);
+        var per = mk[1] || '';
+        if ((per === '오후' || per === '저녁' || per === '밤') && h1 < 12) h1 += 12;
+        if (per === '오전' && h1 === 12) h1 = 0;
+        if (!per && h1 <= 7) h1 += 12;                 /* "3시" reads as 15:00 */
+        res.hasTime = true;
+      }
+    }
+    if (!res.hasTime) {
+      var me = eat(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+      if (me) {
+        h1 = parseInt(me[1], 10); m1 = me[2] ? parseInt(me[2], 10) : 0;
+        if (me[3].toLowerCase() === 'pm' && h1 < 12) h1 += 12;
+        if (me[3].toLowerCase() === 'am' && h1 === 12) h1 = 0;
+        res.hasTime = true;
+      }
+    }
+    if (!res.hasTime) {
+      var mc = eat(/(?:^|\s)(\d{1,2}):(\d{2})(?=\s|$)/);
+      if (mc) { h1 = parseInt(mc[1], 10); m1 = parseInt(mc[2], 10); res.hasTime = true; }
+    }
+
+    /* ---- 2. duration ---------------------------------------------------- */
+    var mDur = eat(/(\d{1,3})\s*(분|시간|hours?|hrs?|mins?|minutes?)(?![가-힣A-Za-z])/i);
+    if (mDur) {
+      var unit = mDur[2].toLowerCase();
+      var isHour = unit === '시간' || unit.charAt(0) === 'h';
+      res.dur = parseInt(mDur[1], 10) * (isHour ? 60 : 1);
+    }
+
+    /* ---- 3. date -------------------------------------------------------- */
+    var base = Util.startOfDay(today);
+    var date = null;
+    function nextWeekday(from, target, forceNext) {
+      var cur = (from.getDay() + 6) % 7;
+      var delta = (target - cur + 7) % 7;
+      if (delta === 0 && !forceNext) delta = 0;
+      if (forceNext) delta = delta === 0 ? 7 : delta;
+      return Util.addDays(from, delta);
+    }
+    var m;
+    if ((m = eat(/오늘|today\b/i))) date = base;
+    else if ((m = eat(/모레|글피/))) date = Util.addDays(base, m[0] === '모레' ? 2 : 3);
+    else if ((m = eat(/내일|낼\b|tomorrow\b|tmr\b/i))) date = Util.addDays(base, 1);
+    else if ((m = eat(/어제|yesterday\b/i))) date = Util.addDays(base, -1);
+    else if ((m = eat(/다음\s*주\s*([월화수목금토일])요?일?/))) {
+      date = nextWeekday(Util.addDays(Util.startOfWeek(base), 7), NL.WD_KO[m[1]], false);
+    } else if ((m = eat(/이번\s*주\s*([월화수목금토일])요?일?/))) {
+      date = Util.addDays(Util.startOfWeek(base), NL.WD_KO[m[1]]);
+    } else if ((m = eat(/next\s+(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b/i))) {
+      date = nextWeekday(Util.addDays(Util.startOfWeek(base), 7), NL.WD_EN[m[1].toLowerCase()], false);
+    } else if ((m = eat(/this\s+(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b/i))) {
+      date = Util.addDays(Util.startOfWeek(base), NL.WD_EN[m[1].toLowerCase()]);
+    } else if ((m = eat(/다음\s*달\s*(\d{1,2})\s*일/))) {
+      var nm = Util.addMonths(base, 1);
+      date = new Date(nm.getFullYear(), nm.getMonth(), parseInt(m[1], 10));
+    } else if ((m = eat(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/))) {
+      var yy = base.getFullYear();
+      date = new Date(yy, parseInt(m[1], 10) - 1, parseInt(m[2], 10));
+      if (date < Util.addDays(base, -180)) date = new Date(yy + 1, parseInt(m[1], 10) - 1, parseInt(m[2], 10));
+    } else if ((m = eat(/\b(jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)\.?\s*(\d{1,2})\b/i))) {
+      date = new Date(base.getFullYear(), NL.MONTHS[m[1].toLowerCase()], parseInt(m[2], 10));
+      if (date < Util.addDays(base, -180)) date = new Date(base.getFullYear() + 1, NL.MONTHS[m[1].toLowerCase()], parseInt(m[2], 10));
+    } else if ((m = eat(/\b(\d{1,2})\s*(jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)\b/i))) {
+      date = new Date(base.getFullYear(), NL.MONTHS[m[2].toLowerCase()], parseInt(m[1], 10));
+    } else if ((m = eat(/([월화수목금토일])요일/))) {
+      date = nextWeekday(base, NL.WD_KO[m[1]], false);
+    } else if ((m = eat(/\b(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b/i))) {
+      date = nextWeekday(base, NL.WD_EN[m[1].toLowerCase()], false);
+    } else if ((m = eat(/\b(\d{1,2})\/(\d{1,2})\b/))) {
+      date = new Date(base.getFullYear(), parseInt(m[1], 10) - 1, parseInt(m[2], 10));
+    } else if ((m = eat(/(?:^|\s)(\d{1,2})\s*일(?=\s|$)/))) {
+      var dd = parseInt(m[1], 10);
+      date = new Date(base.getFullYear(), base.getMonth(), dd);
+      if (date < base) date = Util.addMonths(date, 1);
+    }
+    if (date) { res.hasDate = true; res.date = Util.startOfDay(date); }
+    else res.date = base;
+
+    /* ---- 4. category ---------------------------------------------------- */
+    for (var i = 0; i < NL.CAT_KW.length; i++) {
+      if (NL.CAT_KW[i][1].test(raw)) { res.cat = NL.CAT_KW[i][0]; break; }
+    }
+
+    /* ---- 5. title = what the parser did not consume --------------------- */
+    var title = s
+      .replace(/[,·]/g, ' ')
+      .replace(/(?:^|\s)(에|에서|부터|까지|쯤|경)(?=\s|$)/g, ' ')
+      .replace(/\s+(at|on|from|to)\s+$/i, ' ')
+      .replace(/^\s*(at|on)\s+/i, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    res.title = title || (CAT_BY_ID[res.cat] ? CAT_BY_ID[res.cat].name : T.untitled);
+
+    /* ---- 6. resolve times ------------------------------------------------ */
+    if (res.hasTime && !allDayFlag) {
+      res.allDay = false;
+      var st = new Date(res.date.getTime());
+      st.setHours(Util.clamp(h1, 0, 23), Util.clamp(m1, 0, 59), 0, 0);
+      var dur = res.dur || (h2 !== null ? null : (NL.DUR[res.cat] || 60));
+      var en;
+      if (h2 !== null) {
+        en = new Date(res.date.getTime());
+        en.setHours(Util.clamp(h2, 0, 23), Util.clamp(m2, 0, 59), 0, 0);
+        if (en <= st) en = new Date(st.getTime() + 3600000);
+      } else {
+        en = new Date(st.getTime() + dur * 60000);
+      }
+      res.start = st; res.end = en;
+    } else {
+      res.allDay = true;
+      res.start = Util.startOfDay(res.date);
+      res.end = Util.startOfDay(res.date);
+      res.end.setHours(23, 59, 0, 0);
+    }
+    res.ok = !!(res.title && (res.hasDate || res.hasTime));
+    return res;
+  }
+};
+
+var QuickAdd = {
+  last: null,
+  init: function () {
+    var inp = Util.$('qaInput');
+    inp.addEventListener('input', QuickAdd.preview);
+    inp.addEventListener('focus', QuickAdd.preview);
+    /* the parse sheet is transient: it exists while the field has the caret and
+       nothing else, so quick-add costs zero pixels when you are not adding */
+    inp.addEventListener('blur', function () {
+      Util.$('qaPreview').setAttribute('data-on', 'false');
+      if (!inp.value) App.toggleQa(false);
+    });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); QuickAdd.commit(); }
+      else if (e.key === 'Escape') { inp.value = ''; QuickAdd.preview(); inp.blur(); }
+    });
+  },
+  preview: function () {
+    var inp = Util.$('qaInput');
+    var p = NL.parse(inp.value, App.today);
+    QuickAdd.last = p;
+    var box = Util.$('qaPreview');
+    if (!p) {
+      /* nothing typed yet — the sheet carries the syntax examples alone */
+      box.setAttribute('data-empty', 'true');
+      box.setAttribute('data-ok', 'false');
+      box.setAttribute('data-on', document.activeElement === inp ? 'true' : 'false');
+      return;
+    }
+    box.setAttribute('data-empty', 'false');
+    box.setAttribute('data-on', 'true');
+    box.setAttribute('data-ok', p.ok ? 'true' : 'false');
+    var cat = CAT_BY_ID[p.cat];
+    Util.$('qaChip').setAttribute('data-cat', p.cat);
+    Util.$('qaChipUse').setAttribute('href', cat.icon);
+    Util.$('qaChipTitle').textContent = p.title;
+    var when = Util.dateLongEn(p.date) + ' · ' +
+      (p.allDay ? T.allDay : Util.time(p.start) + '–' + Util.time(p.end));
+    Util.$('qaMeta').innerHTML = '<b>' + Util.esc(when) + '</b><br>' +
+      Util.esc(cat.name + ' · ' + (p.ok ? T.qaReady : T.qaNeedMore));
+  },
+  commit: function () {
+    var p = QuickAdd.last;
+    if (!p || !p.ok) return;
+    var ev = Store.add({
+      id: 'u' + (Date.now() % 1000000) + Math.floor(Math.random() * 1000),
+      title: p.title, cat: p.cat, start: p.start, end: p.end,
+      allDay: p.allDay, span: p.allDay, task: p.cat === 'task',
+      done: false, rec: false, video: false, loc: '', note: T.quickAddNote
+    });
+    Store.sortAll();
+    Util.$('qaInput').value = '';
+    QuickAdd.preview();
+    App.state.focusDate = p.date;
+    App.state.anchorDate = p.date;
+    Filters.refreshCounts();
+    /* the flash is a paint property of the destination, not a race against a
+       smooth scroll: in the month grid it fires on whichever frame the
+       destination row is mounted, however long the scroll takes */
+    if (App.state.view === 'month') { MonthView.goTo(p.date, 'smooth'); MonthView.flash(ev.id); }
+    else { WeekView.show(p.date); WeekView.flash(ev.id); }
+    Rail.render();
+    App.announce(T.say.added(p.title, p.date));
+  }
+};
+
+/* =============================== 13. SEARCH =============================== */
+var Search = {
+  init: function () {
+    var inp = Util.$('qSearch');
+    /* Applied synchronously: repainting the ~11 live rows costs less than a
+       frame, and deferring text feedback to rAF makes typing feel laggy (and
+       stalls entirely in a throttled/background tab). */
+    inp.addEventListener('input', function () {
+      var q = inp.value.trim().toLowerCase();
+      if (q === Filter.q) return;
+      Filter.q = q;
+      if (App.state.view === 'month') MonthView.repackVisible(); else WeekView.pack();
+      App.syncEmptyState();
+    });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { inp.value = ''; inp.dispatchEvent(new Event('input')); inp.blur(); }
+    });
+  }
+};
+
+/* ================================ 14. KEYS ================================ */
+var Keys = {
+  init: function () {
+    document.addEventListener('keydown', function (e) {
+      var t = e.target;
+      var typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+      if (e.key === 'Escape') {
+        if (Popover.open) { Popover.close(); e.preventDefault(); return; }
+        if (Filters.open) { Filters.toggle(false); e.preventDefault(); return; }
+        if (typing) { t.blur(); return; }
+        return;
+      }
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      switch (e.key) {
+        case 'ArrowLeft':  Keys.move(-1); e.preventDefault(); break;
+        case 'ArrowRight': Keys.move(1);  e.preventDefault(); break;
+        case 'ArrowUp':    Keys.move(-7); e.preventDefault(); break;
+        case 'ArrowDown':  Keys.move(7);  e.preventDefault(); break;
+        case 'PageUp':     Keys.move(-28); e.preventDefault(); break;
+        case 'PageDown':   Keys.move(28);  e.preventDefault(); break;
+        case 't': case 'T': App.goToday(); e.preventDefault(); break;
+        case 'm': case 'M': App.setView('month'); e.preventDefault(); break;
+        case 'w': case 'W': App.setView('week'); e.preventDefault(); break;
+        case 'f': case 'F': Filters.toggle(); e.preventDefault(); break;
+        case 'd': case 'D':
+          Density.apply(Density.mode === 'compact' ? 'comfortable' : 'compact', true);
+          e.preventDefault(); break;
+        case '/': Util.$('qSearch').focus(); e.preventDefault(); break;
+        case 'Enter': case ' ':
+          var cell = document.getElementById('d-' + Util.key(App.state.focusDate));
+          if (cell) { Popover.openDay(cell.querySelector('.daynum') || cell, App.state.focusDate); }
+          e.preventDefault();
+          break;
+        default: break;
+      }
+    });
+  },
+  move: function (n) {
+    App.setFocusDate(Util.addDays(App.state.focusDate, n), true);
+  }
+};
+
+/* ================================ 15. APP ================================= */
+var App = {
+  today: Util.startOfDay(new Date()),
+  state: { view: 'month', focusDate: null, anchorDate: null },
+  booted: false,
+
+  reducedMotion: function () {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  },
+
+  announce: function (msg) {
+    var el = Util.$('live');
+    el.textContent = '';
+    /* force the live region to re-read identical strings */
+    setTimeout(function () { el.textContent = msg; }, 20);
+  },
+
+  rangeOfView: function () {
+    return App.state.view === 'month' ? MonthView.visibleRange() : WeekView.visibleRange();
+  },
+
+  /* ---- anchor bookkeeping (c7) -----------------------------------------
+     THE CONTRACT: the anchor is the date the user is looking at, and today has
+     no vote. While the anchored week still has pixels on screen the stored date
+     is kept EXACTLY — scrolling one row does not silently re-point it, and a
+     date picked with the arrow keys survives. Once it leaves the viewport the
+     anchor becomes the reading row (top row + the lead-in), which is the exact
+     inverse of MonthView.scrollTopFor, so month → week → month returns to the
+     same date AND the same scrollTop. */
+  syncAnchorFromScroll: function () {
+    if (App.state.view !== 'month') return;
+    var rows = MonthView.visibleRows();
+    var a = App.state.anchorDate;
+    if (a) {
+      var ar = MonthView.rowOf(a);
+      if (ar >= rows[0] && ar <= rows[1]) return;
+    }
+    App.state.anchorDate = MonthView.anchorDate();
+  },
+
+  setFocusDate: function (date, scrollIntoView) {
+    var prev = App.state.focusDate;
+    App.state.focusDate = Util.startOfDay(date);
+    App.state.anchorDate = App.state.focusDate;
+    var oldCell = prev ? document.getElementById('d-' + Util.key(prev)) : null;
+    if (oldCell) oldCell.classList.remove('is-sel');
+    if (scrollIntoView) App.ensureVisible(App.state.focusDate);
+    var cell = document.getElementById('d-' + Util.key(App.state.focusDate));
+    if (cell) {
+      cell.classList.add('is-sel');
+      MonthView.el.scroller.setAttribute('aria-activedescendant', cell.id);
+    }
+    Rail.render();
+  },
+
+  ensureVisible: function (date) {
+    if (App.state.view === 'week') {
+      var ws = Util.startOfWeek(date);
+      if (!WeekView.weekStart || ws.getTime() !== WeekView.weekStart.getTime()) WeekView.show(date);
+      return;
+    }
+    var sc = MonthView.el.scroller;
+    var row = MonthView.rowOf(date);
+    var top = row * MonthView.rowH;
+    if (top < sc.scrollTop) sc.scrollTop = top;
+    else if (top + MonthView.rowH > sc.scrollTop + sc.clientHeight) {
+      sc.scrollTop = top + MonthView.rowH - sc.clientHeight;
+    }
+    MonthView.render(false);
+    MonthView.updateTitle();
+  },
+
+  goToday: function () {
+    App.state.anchorDate = App.today;
+    if (App.state.view === 'month') {
+      MonthView.el.scroller.scrollTop = MonthView.scrollTopFor(App.today);
+      MonthView.render(false);
+      MonthView.updateTitle();
+    } else {
+      WeekView.show(App.today);
+      WeekView.scrollToHour(Math.max(0, new Date().getHours() - 2));
+    }
+    App.setFocusDate(App.today, false);
+    App.announce(T.say.today);
+  },
+
+  /* ---- view switching preserves the anchor date exactly (c7) ------------ */
+  setView: function (view) {
+    if (view === App.state.view) return;
+    var anchor = App.state.anchorDate || App.state.focusDate || App.today;
+    App.state.view = view;
+    Util.$('cal').setAttribute('data-view', view);
+    Util.$('btnMonth').setAttribute('aria-pressed', view === 'month' ? 'true' : 'false');
+    Util.$('btnWeek').setAttribute('aria-pressed', view === 'week' ? 'true' : 'false');
+
+    if (view === 'week') {
+      WeekView.show(anchor);
+      var list = Store.day(anchor).filter(function (e) { return !e.task; });
+      var h = list.length ? list[0].start.getHours() - 1 :
+        (Util.sameDay(anchor, App.today) ? new Date().getHours() - 2 : 8);
+      WeekView.scrollToHour(Util.clamp(h, 0, 20));
+    } else {
+      MonthView.measure();
+      MonthView.render(true);
+      MonthView.el.scroller.scrollTop = MonthView.scrollTopFor(anchor);
+      MonthView.render(false);
+      MonthView.updateTitle();
+    }
+    App.state.anchorDate = anchor;      /* the round trip must not mutate it */
+    Filters.refreshCounts();
+    App.syncEmptyState();
+    App.announce(T.say.view(view === 'month' ? 'Month' : 'Week', anchor));
+  },
+
+  step: function (dir) {
+    if (App.state.view === 'month') {
+      var d = Util.addMonths(App.state.anchorDate || App.today, dir);
+      var first = new Date(d.getFullYear(), d.getMonth(), 1);
+      App.state.anchorDate = first;
+      MonthView.el.scroller.scrollTo({
+        top: MonthView.scrollTopFor(first),
+        behavior: App.reducedMotion() ? 'auto' : 'smooth'
+      });
+      MonthView.render(false);
+      MonthView.updateTitle();
+      App.setFocusDate(first, false);
+    } else {
+      var w = Util.addDays(WeekView.weekStart, dir * 7);
+      App.state.anchorDate = w;
+      WeekView.show(w);
+      App.setFocusDate(w, false);
+    }
+    Filters.refreshCounts();
+    App.syncEmptyState();
+  },
+
+  syncEmptyState: function () {
+    if (!App.booted) return;
+    var r = App.rangeOfView();
+    var n = 0, i;
+    for (i = 0; i < Store.all.length; i++) {
+      var e = Store.all[i];
+      if (e.end >= r[0] && e.start <= r[1] && Filter.passes(e)) { n++; if (n > 0) break; }
+    }
+    var box = Util.$('empty');
+    if (n > 0) { box.hidden = true; return; }
+    var hiddenN = 0;
+    for (i = 0; i < Store.all.length; i++) {
+      var e2 = Store.all[i];
+      if (e2.end >= r[0] && e2.start <= r[1]) hiddenN++;
+    }
+    var filtered = Filter.active() || !!Filter.q;
+    box.hidden = false;
+    box.setAttribute('data-variant', filtered ? 'filtered' : 'free');
+    Util.$('emptyTitle').textContent = filtered ? T.emptyFilteredTitle : T.emptyFreeTitle;
+    Util.$('emptySub').textContent = filtered ? T.emptyFilteredSub(hiddenN) : T.emptyFreeSub;
+  },
+
+  /* under 720px the quick-add field is a sheet under the topbar rather than a
+     control inside it; the + button is the only thing that opens it. Above
+     720px the field is always in the bar and #btnQa is not rendered. */
+  toggleQa: function (on) {
+    var bar = Util.$('topbar');
+    var open = on === undefined ? bar.getAttribute('data-qa') !== 'open' : on;
+    bar.setAttribute('data-qa', open ? 'open' : 'closed');
+    Util.$('btnQa').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) Util.$('qaInput').focus({ preventScroll: true });
+  },
+
+  bindChrome: function () {
+    Util.$('btnPrev').addEventListener('click', function () { App.step(-1); });
+    Util.$('btnNext').addEventListener('click', function () { App.step(1); });
+    Util.$('btnToday').addEventListener('click', function () { App.goToday(); });
+    Util.$('btnMonth').addEventListener('click', function () { App.setView('month'); });
+    Util.$('btnWeek').addEventListener('click', function () { App.setView('week'); });
+    Util.$('btnQa').addEventListener('click', function () { App.toggleQa(); });
+
+    /* one delegated listener for the whole calendar surface */
+    Util.$('cal').addEventListener('click', function (e) {
+      var el = e.target.closest ? e.target.closest('[data-act]') : null;
+      if (!el) return;
+      var act = el.getAttribute('data-act');
+      if (act === 'event') {
+        var ev = Store.byId[el.getAttribute('data-id')];
+        if (ev) {
+          App.setFocusDate(ev.start, false);
+          Popover.openEvent(el, ev);
+        }
+      } else if (act === 'day' || act === 'more') {
+        var p = el.getAttribute('data-d').split('-');
+        var date = new Date(+p[0], +p[1] - 1, +p[2]);
+        App.setFocusDate(date, false);
+        if (act === 'more' || Store.holiday(date)) Popover.openDay(el, date);
+      }
+    });
+
+    var resizeRaf = 0;
+    window.addEventListener('resize', function () {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(function () {
+        MonthView.measure();
+        WeekView.measure();
+        if (App.state.view === 'month') {
+          MonthView.render(true);
+          MonthView.updateTitle();
+        } else WeekView.render();
+      });
+    }, { passive: true });
+
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
+      if (Theme.mode === 'system') Theme.apply('system');
+    });
+  },
+
+  init: function () {
+    App.state.focusDate = App.today;
+    App.state.anchorDate = App.today;
+    Theme.init();
+    /* before MonthView.init: measure() reads the density-dependent chip tokens */
+    Density.init();
+    Store.load(App.today);
+    MonthView.init();
+    WeekView.init();
+    Filters.init();
+    Overflow.init();
+    Rail.init();
+    Popover.init();
+    QuickAdd.init();
+    Search.init();
+    Keys.init();
+    App.bindChrome();
+
+    MonthView.el.scroller.scrollTop = MonthView.scrollTopFor(App.today);
+    App.booted = true;
+    MonthView.render(true);
+    MonthView.updateTitle();
+    App.setFocusDate(App.today, false);
+    Filters.refreshCounts();
+    Filters.syncChrome();
+    Rail.render();
+    App.syncEmptyState();
+
+    /* the skeleton is real: it covers the first paint, then retires */
+    App.buildSkeleton();
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { Util.$('skel').setAttribute('data-on', 'false'); });
+    });
+
+    Debug.init();
+  },
+
+  buildSkeleton: function () {
+    var html = '', pattern = [2, 0, 3, 1, 2, 1, 0];
+    for (var i = 0; i < 42; i++) {
+      html += '<div class="skel-cell"><span class="sk sk-num"></span>';
+      var n = pattern[i % 7];
+      for (var j = 0; j < n; j++) {
+        html += '<span class="sk sk-chip' + (j === n - 1 ? ' w70' : (j === 1 ? ' w45' : '')) +
+                '"></span>';
+      }
+      html += '</div>';
+    }
+    Util.$('skel').innerHTML = html;
+  }
+};
+
+/* ============================= 16. SELF-CHECKS ============================
+ * Off by default and never on the interaction path. Turn it on with #debug in
+ * the URL (or window.CHRONO_DEBUG = true before load) and the three invariants
+ * this file claims but cannot otherwise show are asserted out loud:
+ *   c1  the colour a row leaves on IS the colour the next row enters on
+ *   c8  the category ladder is monotonic in relative luminance
+ *   c6  a filter toggle changes zero live nodes
+ * ========================================================================= */
+var Debug = {
+  on: false,
+  LADDER: ['personal', 'focus', 'meeting', 'deadline', 'social', 'task', 'health', 'travel'],
+  MIN_GAP: 0.030,
+
+  init: function () {
+    try {
+      Debug.on = /(?:^|[?&#])debug\b/.test(location.hash + location.search) ||
+                 window.CHRONO_DEBUG === true;
+    } catch (e) { Debug.on = false; }
+    if (!Debug.on) return;
+    /* the modules are otherwise sealed in the IIFE; debug mode publishes them
+       so the assertions below can be re-run and inspected by hand */
+    window.CHRONO = {
+      App: App, Store: Store, Filter: Filter, Filters: Filters, Layout: Layout,
+      Bands: Bands, MonthView: MonthView, WeekView: WeekView, Rail: Rail,
+      Popover: Popover, NL: NL, Util: Util, Debug: Debug, CATS: CATS,
+      Density: Density
+    };
+    console.info('[chrono] %d events · %d holidays · row %dpx · chip capacity %d · live nodes %d',
+      Store.all.length, Object.keys(Store.holidays).length,
+      MonthView.rowH, MonthView.cap, MonthView.nodeCount());
+    Debug.checkBands();
+    Debug.checkLadder();
+  },
+
+  /* c1 */
+  checkBands: function () {
+    var ok = Bands.selfTest();
+    console[ok ? 'info' : 'error']('[c1] band ramp continuous at every seam: %s', ok);
+  },
+
+  /* c8 — relative luminance, WCAG 2.x definition */
+  lum: function (hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+    if (!m) return null;
+    var n = parseInt(m[1], 16);
+    var c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(function (v) {
+      v /= 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  },
+
+  checkLadder: function () {
+    var cs = getComputedStyle(document.documentElement);
+    var prev = null, min = Infinity, rows = [];
+    Debug.LADDER.forEach(function (id) {
+      var hex = cs.getPropertyValue('--cat-' + id + '-dot').trim();
+      var l = Debug.lum(hex);
+      if (l === null) return;
+      if (prev !== null && l - prev < min) min = l - prev;
+      prev = l;
+      rows.push({ category: id, hex: hex, luminance: +l.toFixed(4) });
+    });
+    if (console.table) console.table(rows); else console.info(rows);
+    var ok = min >= Debug.MIN_GAP;
+    console[ok ? 'info' : 'error'](
+      '[c8] %s ladder monotonic, min adjacent luminance gap %s (>= %s): %s',
+      Theme.effective(), min.toFixed(4), Debug.MIN_GAP.toFixed(3), ok);
+  },
+
+  /* c6 — called by Filters.commit with the node count taken before the toggle */
+  afterFilter: function (before, ms) {
+    if (!Debug.on) return;
+    var after = MonthView.nodeCount();
+    var ok = before === after;
+    console[ok ? 'info' : 'error'](
+      '[c6] toggle %sms · live grid nodes %d → %d · nothing created or destroyed: %s',
+      ms.toFixed(2), before, after, ok);
+  }
+};
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', App.init);
+} else {
+  App.init();
+}
+
+})();
+</script>
+</body>
+</html>
