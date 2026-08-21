@@ -3,13 +3,13 @@
   "owner": { "name": "chanp5660", "url": "https://github.com/chanp5660" },
   "metadata": {
     "description": "oneshot 플러그인 배포용 마켓플레이스",
-    "version": "0.1.1"
+    "version": "0.2.0"
   },
   "plugins": [
     {
       "name": "oneshot",
       "source": "./",
-      "description": "원샷 프롬프트 생성기 — 제품·연구·시스템 도메인 변형 포함"
+      "description": "원샷 프롬프트 생성기 — 제품·연구·시스템 도메인 변형 + greenfield/worktree 실행 모드"
     }
   ]
 }

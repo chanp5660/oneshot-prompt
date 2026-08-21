@@ -1,7 +1,7 @@
 ---
 name: prompt
 description: "주제만 주면 하네스·루프 엔지니어링 철학이 반영된 원샷 프롬프트를 생성한다. 도메인을 판정해 제품/연구/시스템 변형으로 라우팅한 뒤, 기준점을 고정하고 팬아웃과 순차를 구분하고 생성자와 검증자를 분리하고 Yes/No 체크리스트와 종료 조건을 박아 넣는다. 트리거: 원샷 프롬프트, 원샷 프롬프트 만들어줘, oneshot prompt, 프롬프트 생성, 프롬프트 만들어줘, one-shot prompt. 도메인이 확실하면 /oneshot:prompt-product / /oneshot:prompt-research / /oneshot:prompt-system 을 직접 부르는 편이 빠르다. 사용 금지: 이미 상세한 요구사항이 확정된 경우, 단순 질의응답, 코드 리뷰."
-argument-hint: "<만들고 싶은 것> [--profile product|research|system] [--list] [--benchmark <비교 대상>] [--out <저장 경로>]"
+argument-hint: "<만들고 싶은 것> [--profile product|research|system] [--mode greenfield|worktree] [--list] [--benchmark <비교 대상>] [--out <저장 경로>]"
 ---
 
 # prompt (라우터)
@@ -14,18 +14,25 @@ argument-hint: "<만들고 싶은 것> [--profile product|research|system] [--li
 ### 기본 — 판정 후 즉시 진행
 
 1. 주제 문장에서 도메인을 판정한다 (아래 판정 규칙).
-2. 판정 결과를 **한 줄로 통보**한다. 승인을 기다리지 않는다.
-3. 해당 변형의 SKILL.md 를 읽고 **그 절차를 그대로 수행한다.**
+2. **실행 모드도 함께 판정한다.** `git rev-parse --show-toplevel` 이 경로를 뱉으면 `worktree`,
+   아니면 `greenfield`. 판정 근거와 절차는 `shared/core.md` 의 실행 모드 절에 있다.
+3. 도메인과 모드를 **한 줄로 통보**한다. 승인을 기다리지 않는다.
+4. 해당 변형의 SKILL.md 를 읽고 **그 절차를 그대로 수행한다.**
    사용자에게 "그 스킬을 다시 부르세요"라고 하지 않는다. 여기서 끝까지 처리한다.
 
 출력 예:
 
 ```
-연구·실험으로 판단했습니다. (기준점: 벤치마크 보고 수치 / 검증: 재현 실행)
-제품 관점이면 --profile product, 전체 목록은 --list
+연구·실험 / worktree 모드로 판단했습니다.
+(기준점: 벤치마크 보고 수치 + base a1b2c3d / 검증: 재현 실행 + 회귀 통)
+제품 관점이면 --profile product, 빈 디렉터리에서 새로 시작하려면 --mode greenfield
 ```
 
 그리고 곧바로 리서치를 시작한다.
+
+**두 축은 독립이다.** 도메인은 *무엇을 만드는가*, 모드는 *어디서 만드는가*다.
+어느 쪽도 다른 쪽을 결정하지 않는다 — 저장소 안에서 UI 를 만들 수도, 빈 디렉터리에서
+연구 코드를 새로 짤 수도 있다. 둘을 묶어서 판정하지 마라.
 
 ### 애매하면 — 딱 한 문항
 
@@ -45,7 +52,11 @@ argument-hint: "<만들고 싶은 것> [--profile product|research|system] [--li
 | `-research` | 주장·개선폭을 입증한다 | 논문 보고 수치·SOTA | 직접 돌려서 숫자 재현 | 기준선 대비 유의미, 또는 기각 |
 | `-system` | 돌아가는 것을 빠르고 튼튼하게 | 현행 실측치·SLO | 부하·장애 주입 후 계측 | 목표 수치 + 회귀 없음 |
 
-`--profile <이름>` 으로 판정을 덮어쓸 수 있다.
+`--profile <이름>` 으로 도메인 판정을, `--mode greenfield|worktree` 로 모드 판정을
+각각 덮어쓸 수 있다.
+
+모드 판정을 덮어써야 하는 대표적인 경우 하나만 기억하면 된다 —
+**저장소 안에 있지만 기존 코드와 무관한 것을 새로 만들 때.** 그때 `--mode greenfield`.
 
 ## 판정 규칙
 

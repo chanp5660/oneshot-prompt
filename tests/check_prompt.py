@@ -50,13 +50,42 @@ PROMPT_CHECKS = [
      "정체 감지 문단이 없다. 같은 자리를 맴돌며 토큰만 태우는 경우가 실패보다 훨씬 비싸다."),
     ("수용된 제약 규약", lambda s: _has(s, r"수용된 제약"),
      "수용된 제약 규약이 없다. 해결 불가능한 지적이 정체 감지를 잘못 발동시킨다."),
+    ("자리표시자 잔존 없음", lambda s: "{{" not in s,
+     "템플릿 자리표시자 {{...}} 가 채워지지 않은 채 남아 있다."),
 ]
+
+# worktree 모드에서만 적용되는 검사.
+WORKTREE_CHECKS = [
+    ("작업 격리 섹션", lambda s: _has(s, r"^#{1,3}\s*작업 격리"),
+     "작업 격리 섹션이 없다. worktree 경로·브랜치·base commit 이 프롬프트에 없으면 격리가 말뿐이다."),
+    ("base commit SHA", lambda s: re.search(r"\b[0-9a-f]{7,40}\b", s) is not None,
+     "base commit SHA 가 없다. 회귀를 판정할 기준이 사라진다."),
+    ("회귀 통 분리", lambda s: _has(s, r"회귀 통"),
+     "회귀 통이 없다. 기존 저장소에서는 깨뜨릴 것이 있고, 도메인 통과 따로 세야 한다."),
+    ("공유 상태 금지 목록", lambda s: _has(s, r"건드리지 마라") and _has(s, r"git push"),
+     "worktree 밖 공유 상태에 대한 금지 목록이 없다. worktree 는 파일만 격리한다."),
+    ("검증자 diff 근거", lambda s: _has(s, r"git diff\s+\S*\.\.\.|git diff\s+[0-9a-f]{7,}"),
+     "검증자가 base commit 대비 diff 를 보도록 지정돼 있지 않다."),
+    ("병합은 사람이", lambda s: _has(s, r"병합하지 마", r"병합 여부는 사람"),
+     "프롬프트가 스스로 병합하지 않도록 막는 문장이 없다."),
+    ("완료 후 절차", lambda s: _has(s, r"^#{1,3}\s*완료 후"),
+     "완료 후 무엇을 남기고 멈출지가 없다. 판정문 없이 끝나면 사람이 병합을 결정할 수 없다."),
+]
+
+
+def _is_worktree(s):
+    """프롬프트가 worktree 모드로 쓰였는지 판정한다."""
+    return _has(s, r"^#{1,3}\s*작업 격리", r"base commit", r"git worktree")
 
 
 def check_prompt(path):
     s = io.open(path, encoding="utf-8").read()
     fails = []
-    for name, fn, hint in PROMPT_CHECKS:
+    checks = list(PROMPT_CHECKS)
+    if _is_worktree(s):
+        print("  (worktree 모드로 판정 — 회귀 검사 포함)")
+        checks += WORKTREE_CHECKS
+    for name, fn, hint in checks:
         try:
             ok = bool(fn(s))
         except Exception:
@@ -84,11 +113,25 @@ REQUIRED_PATHS = [
 # 제목으로 등장하면 내용을 복사한 것으로 본다.
 CORE_ONLY_HEADINGS = [
     r"^#{1,4}\s*절대 규칙",
+    r"^#{1,4}\s*실행 모드\s*$",
     r"^#{1,4}\s*품질 자가점검",
     r"^#{1,4}\s*하지 말 것",
     r"^#{1,4}\s*비용 감각",
     r"^#{1,4}\s*\d단계",
     r"팬아웃 \(병렬 서브에이전트\)",
+]
+
+
+# 실행 모드 축이 살아 있는지 — 도메인 축과 직교하는 두 번째 축이므로 회귀하기 쉽다.
+CORE_MODE_MARKERS = [
+    (r"^##\s*실행 모드", "core.md 에 실행 모드 절이 없다"),
+    (r"`greenfield`", "greenfield 모드 이름이 없다"),
+    (r"`worktree`", "worktree 모드 이름이 없다"),
+    (r"회귀 통", "회귀 통 규약이 없다"),
+    (r"git worktree add", "worktree 생성 커맨드 안내가 없다"),
+    (r"^##\s*완료 후", "완료 후 블록(병합 게이트)이 템플릿에 없다"),
+    (r"병합 여부는 사람이", "병합을 사람에게 넘기는 규약이 없다"),
+    (r"--mode greenfield\|worktree", "모드 덮어쓰기 플래그 안내가 없다"),
 ]
 
 
@@ -99,6 +142,12 @@ def self_test():
         print("  %s %s" % ("PASS" if e else "FAIL", p))
         ok &= e
 
+    core = io.open(os.path.join(REPO, "shared/core.md"), encoding="utf-8").read()
+    for pat, hint in CORE_MODE_MARKERS:
+        hit = re.search(pat, core, re.M) is not None
+        print("  %s core.md: %s" % ("PASS" if hit else "FAIL", hint if not hit else pat))
+        ok &= hit
+
     import json
     for p in [".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"]:
         try:
@@ -107,6 +156,18 @@ def self_test():
         except Exception as e:
             print("  FAIL %s %s" % (p, e))
             ok = False
+
+    # 픽스처: core.md 의 지시대로 조립한 프롬프트가 실제로 전 항목을 통과하는지.
+    # 규칙과 검사가 어긋나면 여기서 먼저 깨진다.
+    fx = os.path.join(REPO, "tests/fixtures/worktree-mode.md")
+    if os.path.exists(fx):
+        print("  -- 픽스처 검사: tests/fixtures/worktree-mode.md")
+        fok = check_prompt(fx)
+        print("  %s 픽스처 전 항목 통과" % ("PASS" if fok else "FAIL"))
+        ok &= fok
+    else:
+        print("  FAIL tests/fixtures/worktree-mode.md 없음")
+        ok = False
 
     for d in sorted(os.listdir(os.path.join(REPO, "skills"))):
         p = os.path.join(REPO, "skills", d, "SKILL.md")
@@ -132,6 +193,15 @@ def self_test():
         if re.search(r"~/\.claude/skills/\S*core\.md", s):
             print("  FAIL %s core.md 경로가 하드코딩됨" % d)
             ok = False
+        # 모드 축 반영 여부
+        if "--mode greenfield|worktree" not in s:
+            print("  FAIL %s argument-hint 에 --mode 가 없음" % d)
+            ok = False
+        if d != "prompt" and "worktree 모드에서 달라지는 것" not in s:
+            print("  FAIL %s worktree 모드 절이 없음" % d)
+            ok = False
+        elif d != "prompt":
+            print("  PASS %s worktree 모드 절 있음" % d)
         # 뼈대 복사 금지 (라우터 제외)
         if d != "prompt":
             dup = [h for h in CORE_ONLY_HEADINGS if re.search(h, s, re.M)]
