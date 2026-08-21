@@ -2,6 +2,8 @@
 
 > `oneshot` 플러그인을 어떻게 쓰면 좋은지에 대한 안내.
 > 2026-08-20 개정 — 단일 스킬에서 라우터 + 도메인 변형 3종 구조로 바뀌었다.
+> 2026-08-21 개정 — 실행 모드 축(`greenfield` / `worktree`)이 추가됐다.
+> 이제 빈 디렉터리뿐 아니라 **기존 저장소 안에서 한 주제를 끝내는** 쓰임도 지원한다.
 > 실측 근거는 같은 디렉터리의 `docs/evaluation.md` 참조 (대조군 38점 → 실험군 80점).
 
 ---
@@ -31,8 +33,22 @@
 ```
 [세션 A] /oneshot:prompt <주제>        →  prompts/oneshot-xxx.md 생성
                     ↓  (파일을 들고 이동)
-[세션 B] 빈 디렉터리에서 /loop ultracode + 프롬프트 붙여넣기  →  결과물
+[세션 B] /loop ultracode + 프롬프트 붙여넣기  →  결과물
 ```
+
+세션 B 를 **어디서 여는가**가 실행 모드다.
+
+| 모드 | 세션 B 를 여는 자리 | 언제 |
+|---|---|---|
+| `greenfield` | 빈 디렉터리 + `git init` | 새로 만든다 |
+| `worktree` | `git worktree` 로 판 전용 브랜치 디렉터리 | 이미 있는 저장소에서 한 주제를 끝낸다 |
+
+스킬이 **현재 디렉터리가 git 저장소인지 보고 자동 판정**하고 한 줄로 통보한다.
+`--mode greenfield|worktree` 로 덮어쓸 수 있다. 저장소 안이지만 기존 코드와 무관한 것을
+새로 만들 때가 덮어써야 하는 대표적인 경우다.
+
+도메인 축과 실행 모드 축은 **독립**이다. 저장소 안에서 UI 를 만들 수도(product × worktree),
+빈 디렉터리에서 연구 코드를 새로 짤 수도(research × greenfield) 있다.
 
 ---
 
@@ -45,8 +61,13 @@
 # 모르겠으면 라우터에게. 판정 한 줄 띄우고 바로 진행한다
 /oneshot:prompt 업무용 캘린더 UI --out ./prompts/
 
-# 2단 — 실행 (반드시 빈 디렉터리에서 새 세션)
+# 2단 — 실행: greenfield (빈 디렉터리에서 새 세션)
 mkdir -p ~/work/calendar && cd ~/work/calendar && git init
+claude
+
+# 2단 — 실행: worktree (기존 저장소에 브랜치를 파고 그 안에서 새 세션)
+git worktree add ../myrepo-oneshot-calendar -b oneshot/calendar
+cd ../myrepo-oneshot-calendar
 claude
 ```
 
@@ -62,10 +83,10 @@ claude
 ## 2. 인자
 
 ```
-/oneshot:prompt          <주제> [--profile product|research|system] [--list] [--benchmark ...] [--out ...]
-/oneshot:prompt-product  <주제> [--benchmark <비교 제품>] [--out ...]
-/oneshot:prompt-research <주제> [--benchmark <기준선/논문>] [--out ...]
-/oneshot:prompt-system   <주제> [--benchmark <현행 실측치/SLO>] [--out ...]
+/oneshot:prompt          <주제> [--profile product|research|system] [--mode greenfield|worktree] [--list] [--benchmark ...] [--out ...]
+/oneshot:prompt-product  <주제> [--mode ...] [--benchmark <비교 제품>] [--out ...]
+/oneshot:prompt-research <주제> [--mode ...] [--benchmark <기준선/논문>] [--out ...]
+/oneshot:prompt-system   <주제> [--mode ...] [--benchmark <현행 실측치/SLO>] [--out ...]
 ```
 
 라우터의 `--list` 는 세 변형 비교표를 띄운다. **명시적으로 요청했을 때만 나온다** —
@@ -75,6 +96,7 @@ claude
 |---|---|
 | `<만들고 싶은 것>` | 필수. 한 줄이면 충분하다. "업무용 캘린더 UI", "코드 리뷰 대시보드" |
 | `--benchmark` | **비교 대상을 이미 알고 있을 때만.** 없으면 스킬이 리서치로 찾는다. 어설프게 지정하는 것보다 찾게 두는 편이 낫다 |
+| `--mode` | **자동 판정을 덮어쓸 때만.** 저장소 안이지만 무관한 것을 새로 만든다면 `greenfield` |
 | `--out` | 저장 위치. 생략 시 `./prompts/oneshot-{{슬러그}}.md` |
 
 스킬은 불명확할 때 **최대 2개**만 되묻는다 (산출물 형태 / 스택 제약 / 기준점 선호).
@@ -84,14 +106,26 @@ claude
 
 ## 3. 실행 전 반드시 지킬 것
 
-### 3.1 빈 디렉터리에서 돌린다
+### 3.1 모드에 맞는 자리에서 돌린다
 
 이 프롬프트는 몇 시간 동안 돌면서 파일을 만들고 계속 덮어쓴다.
-**기존 프로젝트 안에서 돌리면 안 된다.**
+**greenfield 프롬프트를 기존 프로젝트 안에서 돌리면 안 된다.** 격리 지시가 하나도 없기 때문이다.
 
 ```bash
+# greenfield
 mkdir -p ~/work/<프로젝트> && cd ~/work/<프로젝트>
 git init
+```
+
+기존 저장소에서 작업해야 한다면 그것이 worktree 모드다. 같은 프롬프트를 그냥 갖다 쓰는 게
+아니라, **worktree 모드로 생성된 프롬프트**를 써야 한다 — base commit·회귀 통·금지 목록이
+프롬프트 본문에 들어 있어야 의미가 있다.
+
+```bash
+# worktree
+git status --porcelain          # 비어 있어야 한다. 더러우면 먼저 정리한다
+git worktree add ../<repo>-oneshot-<슬러그> -b oneshot/<슬러그>
+cd ../<repo>-oneshot-<슬러그>
 ```
 
 ### 3.2 git init 하고, 라운드마다 커밋할 것을 권한다
@@ -113,6 +147,23 @@ git add -A && git commit -m "round 3: 74 -> 75"
 - `ultracode` — 멀티에이전트 오케스트레이션 사용에 대한 명시적 동의. 없으면 팬아웃이 일어나지 않는다.
 - `/loop` — 인터벌 없이 쓰면 자기 페이싱 모드가 되어, 진행 상황을 주기적으로 확인하고 멈춰 있으면
   경로를 바꾼다. 이번 실행에서 오케스트레이션 도구 자체가 정체했을 때 이 감시가 복구를 가능하게 했다.
+
+### 3.4 worktree 모드라면 — 파일 말고 나머지를 격리한다
+
+**worktree 는 파일만 격리한다.** 나머지는 부모 저장소와 하나이고, 사고는 거기서 난다.
+프롬프트에 금지 목록이 들어 있지만, 이 저장소에만 있는 항목은 사람이 채워야 한다.
+
+시작 전에 확인할 것:
+
+- **포트** — 부모 저장소에서 개발 서버가 돌고 있으면 충돌한다. worktree 전용 포트를 지정한다.
+- **DB·캐시·큐** — 공유 인스턴스에 마이그레이션이나 부하를 걸면 부모 쪽이 깨진다.
+- **데이터셋 캐시·전처리 산출물** (research) — 경로가 worktree 밖이면 전처리 변경이
+  기존 실험 결과를 조용히 바꾼다.
+- **CPU 경합** (system) — 측정 중 같은 머신에서 다른 빌드가 돌면 그 경합이 곧 측정 오차다.
+- `.env`, 로컬 설정 — worktree 에는 복사되지 않는다. 필요하면 **복사해서** 쓰고 원본은 두지 않는다.
+
+`git worktree list` 로 지금 몇 개가 열려 있는지 가끔 확인한다. 측정용으로 판 임시 worktree
+(`../base-perf`, `../base-snapshot`)를 정리하지 않으면 다음 실행에서 `git worktree add` 가 실패한다.
 
 ---
 
@@ -216,6 +267,27 @@ ls -lat ~/.claude/projects/<프로젝트>/<세션>/subagents/*.jsonl | head
 각 라운드 판정 JSON은 그대로 근거 자료가 된다.
 "왜 이렇게 만들었나"를 설명해야 하는 상황에서 매우 유용하다.
 
+### 5.4 worktree 모드 — 통과했다고 병합되지 않는다
+
+**프롬프트는 병합하지 않는다.** 전 항목 Yes 에 도달해도 브랜치와 판정문만 남기고 멈춘다.
+이건 의도된 설계다. 검증자 판정이 틀렸을 때 기준 브랜치가 오염되면 되돌리기가 훨씬 비싸고,
+라운드별 커밋 히스토리(개선 전/후 비교 근거)가 squash 로 사라지는 것도 손해다.
+
+병합 전에 사람이 확인할 것:
+
+- 판정문의 **회귀 통**이 전부 Yes 인가. 도메인 점수보다 이쪽이 먼저다.
+- `git diff --stat <base>...HEAD` 의 변경 파일이 전부 이 주제의 범위 안인가.
+- 기준 브랜치가 그사이 움직였다면, **최신 기준 브랜치를 머지한 뒤 회귀 통만 다시 돌린** 결과가
+  판정문에 붙어 있는가. 몇 시간짜리 루프에서는 이게 자주 발생한다.
+
+```bash
+git -C <저장소> merge --no-ff oneshot/<슬러그>
+git -C <저장소> worktree remove ../<repo>-oneshot-<슬러그>
+```
+
+미달로 끝났어도 **브랜치를 지우지 않는다.** 특히 연구에서는 기각된 시도가 그대로 기록이 된다.
+"무엇을 시도했고 왜 안 됐는지"가 남아 있으면 나중에 같은 아이디어를 처음부터 하지 않는다.
+
 ---
 
 ## 6. 체크리스트를 쓸 때의 요령
@@ -283,7 +355,10 @@ SKILL.md 자신이 "사용 금지"로 명시한 것 + 이번 실행에서 확인
 
 실행 전에 이것만 확인하면 된다.
 
-- [ ] 빈 디렉터리에서 `git init` 했는가
+- [ ] 실행 모드가 맞는가 (greenfield / worktree) — 프롬프트 본문과 실행 자리가 일치하는가
+- [ ] greenfield 라면 빈 디렉터리에서 `git init` 했는가
+- [ ] worktree 라면 base commit SHA·회귀 통·금지 목록이 프롬프트에 들어 있는가
+- [ ] worktree 라면 포트·DB·캐시 같은 공유 자원 충돌을 확인했는가
 - [ ] `/loop ultracode` 를 둘 다 붙였는가
 - [ ] 도메인에 맞는 변형을 썼는가 (제품 / 연구 / 시스템)
 - [ ] 프롬프트에 기준점이 **구체적으로** 있는가 (실명·수치)
@@ -293,3 +368,4 @@ SKILL.md 자신이 "사용 금지"로 명시한 것 + 이번 실행에서 확인
 - [ ] 연구라면 **기각으로 끝나는 경로**가 종료 조건에 있는가
 - [ ] 체크리스트 전부를 만족하면서 기준점에 도달하는 것이 가능한지 검토했는가
 - [ ] 라운드마다 커밋할 계획이 있는가
+- [ ] worktree 라면 **병합은 사람이 한다**는 것을 알고 있는가 (프롬프트는 브랜치까지만)
